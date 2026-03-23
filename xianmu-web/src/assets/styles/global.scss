@@ -1,0 +1,88 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body, #app {
+  height: 100%;
+  font-family: 'Helvetica Neue', Helvetica, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Arial, sans-serif;
+}
+
+:root {
+  /* 科技蓝主色系 */
+  --xm-primary: #3b82f6;
+  --xm-primary-light: #60a5fa;
+  --xm-primary-dark: #2563eb;
+  --xm-primary-glow: rgba(59, 130, 246, 0.15);
+  --xm-primary-bg: rgba(59, 130, 246, 0.06);
+
+  --xm-success: #10b981;
+  --xm-danger: #ef4444;
+  --xm-warning: #f59e0b;
+
+  --xm-rise: #ef4444;
+  --xm-fall: #10b981;
+
+  /* 未来白背景系 */
+  --xm-bg: #f0f4f8;
+  --xm-bg-card: #ffffff;
+  --xm-bg-sidebar: linear-gradient(180deg, #0f172a 0%, #1e293b 100%);
+  --xm-bg-header: rgba(255, 255, 255, 0.85);
+
+  /* 文字 */
+  --xm-text: #1e293b;
+  --xm-text-secondary: #64748b;
+  --xm-text-muted: #94a3b8;
+
+  /* 边框 */
+  --xm-border: #e2e8f0;
+  --xm-border-light: #f1f5f9;
+
+  /* 阴影 */
+  --xm-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.06);
+  --xm-shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
+  --xm-shadow-lg: 0 10px 25px -3px rgba(0, 0, 0, 0.06), 0 4px 6px -4px rgba(0, 0, 0, 0.04);
+  --xm-shadow-glow: 0 0 20px rgba(59, 130, 246, 0.1);
+
+  /* 圆角 */
+  --xm-radius: 12px;
+  --xm-radius-sm: 8px;
+  --xm-radius-lg: 16px;
+
+  /* Element Plus 覆盖 */
+  --el-color-primary: #3b82f6;
+  --el-color-primary-light-3: #60a5fa;
+  --el-color-primary-light-5: #93bbfd;
+  --el-color-primary-light-7: #bfdbfe;
+  --el-color-primary-light-8: #dbeafe;
+  --el-color-primary-light-9: #eff6ff;
+  --el-color-primary-dark-2: #2563eb;
+  --el-color-success: #10b981;
+  --el-color-danger: #ef4444;
+  --el-color-warning: #f59e0b;
+  --el-border-radius-base: 8px;
+  --el-border-color: #e2e8f0;
+  --el-border-color-light: #f1f5f9;
+  --el-border-color-lighter: #f1f5f9;
+  --el-bg-color: #ffffff;
+  --el-fill-color-light: #f8fafc;
+  --el-text-color-primary: #1e293b;
+  --el-text-color-regular: #334155;
+  --el-text-color-secondary: #64748b;
+  --el-text-color-placeholder: #94a3b8;
+}
+
+.rise { color: var(--xm-rise); }
+.fall { color: var(--xm-fall); }
+
+/* 全局卡片科技感 */
+.el-card {
+  border: 1px solid var(--xm-border) !important;
+  border-radius: var(--xm-radius) !important;
+  box-shadow: var(--xm-shadow) !important;
+  transition: box-shadow 0.3s, transform 0.3s !important;
+}
+.el-card:hover {
+  box-shadow: var(--xm-shadow-md) !important;
+}

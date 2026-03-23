@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cat:*)",
+      "Bash(python3:*)",
+      "Bash(python:*)",
+      "Bash(head:*)",
+      "Bash(which curl:*)",
+      "Bash(curl:*)",
+      "Bash(node:*)",
+      "Bash(\"D:\\\\study\\\\Git\\\\bin\\\\bash.exe\":*)",
+      "Bash(py:*)",
+      "WebSearch",
+      "Bash(cd D:\\\\study\\\\xianmu\\\\xianmu-ai:*)",
+      "WebFetch(domain:github.com)",
+      "Bash(ipconfig:*)"
+    ]
+  }
+}

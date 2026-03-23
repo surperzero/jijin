@@ -1,0 +1,64 @@
+server:
+  port: 8080
+
+spring:
+  config:
+    import: "optional:nacos:xianmu-gateway.yml"
+  application:
+    name: xianmu-gateway
+  cloud:
+    nacos:
+      discovery:
+        server-addr: localhost:8848
+      config:
+        server-addr: localhost:8848
+        file-extension: yml
+    gateway:
+      routes:
+        - id: auth-service
+          uri: lb://xianmu-auth
+          predicates:
+            - Path=/auth/**
+        - id: user-service
+          uri: lb://xianmu-user
+          predicates:
+            - Path=/user/**
+        - id: market-service
+          uri: lb://xianmu-market
+          predicates:
+            - Path=/market/**
+        - id: trade-service
+          uri: lb://xianmu-trade
+          predicates:
+            - Path=/trade/**
+        - id: social-service
+          uri: lb://xianmu-social
+          predicates:
+            - Path=/social/**
+        - id: ai-service
+          uri: lb://xianmu-ai
+          predicates:
+            - Path=/ai/**
+          metadata:
+            response-timeout: 120000
+            connect-timeout: 10000
+        - id: goal-service
+          uri: lb://xianmu-goal
+          predicates:
+            - Path=/goal/**
+        - id: family-service
+          uri: lb://xianmu-family
+          predicates:
+            - Path=/family/**
+        - id: news-service
+          uri: lb://xianmu-news
+          predicates:
+            - Path=/news/**
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
+logging:
+  level:
+    com.xianmu: debug
