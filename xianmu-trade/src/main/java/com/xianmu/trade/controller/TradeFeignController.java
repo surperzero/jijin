@@ -23,6 +23,8 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class TradeFeignController {
 
+    private static final String PORTFOLIO_NOT_FOUND = "Portfolio not found";
+
     private final PortfolioService portfolioService;
     private final StockTradeService stockTradeService;
     private final FundTradeService fundTradeService;
@@ -36,8 +38,8 @@ public class TradeFeignController {
 
     @GetMapping("/portfolio/{id}")
     public R<Portfolio> getPortfolio(@PathVariable Long id) {
-        Portfolio p = portfolioService.getById(id);
-        return p != null ? R.ok(p) : R.fail("组合不存在");
+        Portfolio portfolio = portfolioService.getById(id);
+        return portfolio != null ? R.ok(portfolio) : R.fail(PORTFOLIO_NOT_FOUND);
     }
 
     @GetMapping("/portfolio/goal/{goalId}")
@@ -80,21 +82,17 @@ public class TradeFeignController {
 
         int settleDays = body.get("settleDays") != null ? Integer.parseInt(body.get("settleDays").toString()) : 1;
 
-        if (type == 1) { // 基金
+        if (type == 1) {
             if (direction == 1) {
                 BigDecimal amount = body.get("amount") != null
                         ? new BigDecimal(body.get("amount").toString())
                         : price.multiply(quantity);
                 return R.ok(fundTradeService.buyFund(userId, portfolioId, code, name, amount, price, settleDays));
-            } else {
-                return R.ok(fundTradeService.sellFund(userId, portfolioId, code, name, quantity, price, settleDays));
             }
-        } else { // 股票
-            return R.ok(stockTradeService.placeOrder(userId, portfolioId, code, name, direction, quantity, price));
+            return R.ok(fundTradeService.sellFund(userId, portfolioId, code, name, quantity, price, settleDays));
         }
+        return R.ok(stockTradeService.placeOrder(userId, portfolioId, code, name, direction, quantity, price));
     }
-
-    // ========== 家庭组合 ==========
 
     @PostMapping("/portfolio/family")
     public R<Portfolio> createFamilyPortfolio(@RequestBody Map<String, Object> body) {
@@ -145,15 +143,11 @@ public class TradeFeignController {
                         ? new BigDecimal(body.get("amount").toString())
                         : price.multiply(quantity);
                 return R.ok(fundTradeService.buyFundForFamily(userId, portfolioId, code, name, amount, price, settleDays));
-            } else {
-                return R.ok(fundTradeService.sellFundForFamily(userId, portfolioId, code, name, quantity, price, settleDays));
             }
-        } else {
-            return R.ok(stockTradeService.placeOrderForFamily(userId, portfolioId, code, name, direction, quantity, price));
+            return R.ok(fundTradeService.sellFundForFamily(userId, portfolioId, code, name, quantity, price, settleDays));
         }
+        return R.ok(stockTradeService.placeOrderForFamily(userId, portfolioId, code, name, direction, quantity, price));
     }
-
-    // ========== SimAccount ==========
 
     @PostMapping("/sim-account/deduct")
     public R<?> deductBalance(@RequestBody Map<String, Object> body) {
@@ -171,8 +165,6 @@ public class TradeFeignController {
         return R.ok();
     }
 
-    // ========== 家庭组合直接添加持仓（不走T+1） ==========
-
     @PostMapping("/position/add-family")
     public R<?> addFamilyPosition(@RequestBody Map<String, Object> body) {
         Long userId = Long.parseLong(body.get("userId").toString());
@@ -183,20 +175,18 @@ public class TradeFeignController {
         BigDecimal quantity = new BigDecimal(body.get("quantity").toString());
         BigDecimal price = new BigDecimal(body.get("price").toString());
 
-        if (assetType == 1) { // 基金
+        if (assetType == 1) {
             fundTradeService.updatePositionBuy(userId, portfolioId, code, name, quantity, price);
-        } else { // 股票
+        } else {
             stockTradeService.addPosition(userId, portfolioId, code, name, quantity, price);
         }
         return R.ok();
     }
 
-    // ========== 按组合查询交易记录 ==========
-
     @GetMapping("/order/portfolio/{portfolioId}")
     public R<Page<TradeOrder>> listOrdersByPortfolio(@PathVariable Long portfolioId,
-                                                      @RequestParam(defaultValue = "1") int page,
-                                                      @RequestParam(defaultValue = "20") int size) {
+                                                     @RequestParam(defaultValue = "1") int page,
+                                                     @RequestParam(defaultValue = "20") int size) {
         Page<TradeOrder> result = tradeOrderMapper.selectPage(new Page<>(page, size),
                 new LambdaQueryWrapper<TradeOrder>()
                         .eq(TradeOrder::getPortfolioId, portfolioId)

@@ -2,9 +2,9 @@ package com.xianmu.news.controller;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.xianmu.common.result.R;
+import com.xianmu.news.crawler.NewsCrawler;
 import com.xianmu.news.entity.FlashNews;
 import com.xianmu.news.entity.News;
-import com.xianmu.news.crawler.NewsCrawler;
 import com.xianmu.news.service.NewsService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -15,6 +15,9 @@ import java.util.List;
 @RequestMapping("/news")
 @RequiredArgsConstructor
 public class NewsController {
+
+    private static final String NEWS_NOT_FOUND = "News not found";
+    private static final String CRAWL_COMPLETED = "Crawl completed";
 
     private final NewsService newsService;
     private final NewsCrawler newsCrawler;
@@ -29,8 +32,8 @@ public class NewsController {
 
     @GetMapping("/{id}")
     public R<News> get(@PathVariable Long id) {
-        News n = newsService.getById(id);
-        return n != null ? R.ok(n) : R.fail("新闻不存在");
+        News news = newsService.getById(id);
+        return news != null ? R.ok(news) : R.fail(NEWS_NOT_FOUND);
     }
 
     @GetMapping("/related/{stockCode}")
@@ -47,6 +50,6 @@ public class NewsController {
     public R<String> crawl() {
         newsCrawler.crawlNews();
         newsCrawler.crawlFlash();
-        return R.ok("抓取完成");
+        return R.ok(CRAWL_COMPLETED);
     }
 }

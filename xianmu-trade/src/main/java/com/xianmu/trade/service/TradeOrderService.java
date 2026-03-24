@@ -4,8 +4,13 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.xianmu.common.constant.RedisConstant;
 import com.xianmu.common.exception.BusinessException;
-import com.xianmu.trade.entity.*;
-import com.xianmu.trade.mapper.*;
+import com.xianmu.trade.entity.Position;
+import com.xianmu.trade.entity.SimAccount;
+import com.xianmu.trade.entity.TradeOrder;
+import com.xianmu.trade.mapper.PositionMapper;
+import com.xianmu.trade.mapper.PortfolioMapper;
+import com.xianmu.trade.mapper.SimAccountMapper;
+import com.xianmu.trade.mapper.TradeOrderMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
@@ -13,13 +18,16 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDateTime;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 @Service
 @RequiredArgsConstructor
 public class TradeOrderService {
+
+    private static final String DUPLICATE_SUBMISSION = "Duplicate submission";
+    private static final String INSUFFICIENT_BALANCE = "Insufficient balance";
+    private static final String INSUFFICIENT_POSITION = "Insufficient position";
 
     private final TradeOrderMapper tradeOrderMapper;
     private final PositionMapper positionMapper;
@@ -30,22 +38,19 @@ public class TradeOrderService {
     @Deprecated
     @Transactional
     public TradeOrder placeOrder(Long userId, Long portfolioId, String code, String name,
-                                  Integer type, Integer direction, BigDecimal quantity, BigDecimal price) {
-        // 分布式锁防重复提交
+                                 Integer type, Integer direction, BigDecimal quantity, BigDecimal price) {
         String lockKey = RedisConstant.LOCK_PREFIX + "trade:" + userId;
         Boolean locked = redisTemplate.opsForValue().setIfAbsent(lockKey, "1", 30, TimeUnit.SECONDS);
         if (Boolean.FALSE.equals(locked)) {
-            throw new BusinessException("请勿重复提交");
+            throw new BusinessException(DUPLICATE_SUBMISSION);
         }
 
         try {
             BigDecimal amount = price.multiply(quantity).setScale(2, RoundingMode.HALF_UP);
 
-            // 获取模拟账户
             SimAccount account = simAccountMapper.selectOne(
                     new LambdaQueryWrapper<SimAccount>().eq(SimAccount::getUserId, userId));
             if (account == null) {
-                // 自动创建模拟账户
                 account = new SimAccount();
                 account.setUserId(userId);
                 account.setBalance(new BigDecimal("1000000"));
@@ -55,14 +60,13 @@ public class TradeOrderService {
                 simAccountMapper.insert(account);
             }
 
-            if (direction == 1) { // 买入
+            if (direction == 1) {
                 if (account.getBalance().compareTo(amount) < 0) {
-                    throw new BusinessException("余额不足");
+                    throw new BusinessException(INSUFFICIENT_BALANCE);
                 }
                 account.setBalance(account.getBalance().subtract(amount));
             }
 
-            // 创建订单
             TradeOrder order = new TradeOrder();
             order.setOrderNo(UUID.randomUUID().toString().replace("-", "").substring(0, 32));
             order.setUserId(userId);
@@ -74,14 +78,11 @@ public class TradeOrderService {
             order.setQuantity(quantity);
             order.setPrice(price);
             order.setAmount(amount);
-            order.setStatus(2); // 模拟交易直接成交
+            order.setStatus(2);
             order.setSource(1);
             tradeOrderMapper.insert(order);
 
-            // 更新持仓
             updatePosition(userId, portfolioId, code, name, type, direction, quantity, price);
-
-            // 更新账户
             simAccountMapper.updateById(account);
 
             return order;
@@ -91,13 +92,13 @@ public class TradeOrderService {
     }
 
     private void updatePosition(Long userId, Long portfolioId, String code, String name,
-                                 Integer type, Integer direction, BigDecimal quantity, BigDecimal price) {
+                                Integer type, Integer direction, BigDecimal quantity, BigDecimal price) {
         Position position = positionMapper.selectOne(
                 new LambdaQueryWrapper<Position>()
                         .eq(Position::getPortfolioId, portfolioId)
                         .eq(Position::getCode, code));
 
-        if (direction == 1) { // 买入
+        if (direction == 1) {
             if (position == null) {
                 position = new Position();
                 position.setPortfolioId(portfolioId);
@@ -122,9 +123,9 @@ public class TradeOrderService {
                 position.setMarketValue(price.multiply(totalQty));
                 positionMapper.updateById(position);
             }
-        } else { // 卖出
+        } else {
             if (position == null || position.getQuantity().compareTo(quantity) < 0) {
-                throw new BusinessException("持仓不足");
+                throw new BusinessException(INSUFFICIENT_POSITION);
             }
             BigDecimal newQty = position.getQuantity().subtract(quantity);
             if (newQty.compareTo(BigDecimal.ZERO) == 0) {

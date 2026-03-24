@@ -19,6 +19,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class MarketController {
 
+    private static final String FUND_NOT_FOUND = "Fund not found";
+    private static final String STOCK_NOT_FOUND = "Stock not found";
+
     private final MarketService marketService;
 
     @GetMapping("/fund/list")
@@ -32,12 +35,12 @@ public class MarketController {
     @GetMapping("/fund/{code}")
     public R<FundInfo> getFundDetail(@PathVariable String code) {
         FundInfo fund = marketService.getFundByCode(code);
-        return fund != null ? R.ok(fund) : R.fail("基金不存在");
+        return fund != null ? R.ok(fund) : R.fail(FUND_NOT_FOUND);
     }
 
     @GetMapping("/fund/{code}/nav")
     public R<List<FundNavHistory>> getFundNav(@PathVariable String code,
-            @RequestParam(defaultValue = "365") int limit) {
+                                              @RequestParam(defaultValue = "365") int limit) {
         return R.ok(marketService.getFundNavHistory(code, limit));
     }
 
@@ -52,12 +55,12 @@ public class MarketController {
     @GetMapping("/stock/{code}")
     public R<StockInfo> getStockDetail(@PathVariable String code) {
         StockInfo stock = marketService.getStockByCode(code);
-        return stock != null ? R.ok(stock) : R.fail("股票不存在");
+        return stock != null ? R.ok(stock) : R.fail(STOCK_NOT_FOUND);
     }
 
     @GetMapping("/stock/{code}/kline")
     public R<List<KlineDaily>> getStockKline(@PathVariable String code,
-            @RequestParam(defaultValue = "101") int klt) {
+                                             @RequestParam(defaultValue = "101") int klt) {
         return R.ok(marketService.getKlineData(code, klt));
     }
 

@@ -15,18 +15,20 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class UserFeignController {
 
+    private static final String USER_NOT_FOUND = "User not found";
+
     private final UserService userService;
 
     @GetMapping("/{id}")
     public R<UserDTO> getUserById(@PathVariable Long id) {
         UserDTO user = userService.getUserById(id);
-        return user != null ? R.ok(user) : R.fail("用户不存在");
+        return user != null ? R.ok(user) : R.fail(USER_NOT_FOUND);
     }
 
     @GetMapping("/username/{username}")
     public R<UserDTO> getUserByUsername(@PathVariable String username) {
         UserDTO user = userService.getUserByUsername(username);
-        return user != null ? R.ok(user) : R.fail("用户不存在");
+        return user != null ? R.ok(user) : R.fail(USER_NOT_FOUND);
     }
 
     @PostMapping("/create")
@@ -36,22 +38,21 @@ public class UserFeignController {
                 request.get("password"),
                 request.get("nickname"),
                 request.get("phone"),
-                request.get("email")
-        );
+                request.get("email"));
         return R.ok(user);
     }
 
     @GetMapping("/{id}/password")
     public R<String> getPasswordHash(@PathVariable Long id) {
         String hash = userService.getPasswordHash(id);
-        return hash != null ? R.ok(hash) : R.fail("用户不存在");
+        return hash != null ? R.ok(hash) : R.fail(USER_NOT_FOUND);
     }
 
     @PostMapping("/batch")
     public R<List<UserDTO>> batchGetUsers(@RequestBody List<Long> ids) {
         List<UserDTO> users = ids.stream()
                 .map(userService::getUserById)
-                .filter(u -> u != null)
+                .filter(user -> user != null)
                 .collect(Collectors.toList());
         return R.ok(users);
     }

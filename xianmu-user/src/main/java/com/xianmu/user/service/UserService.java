@@ -14,6 +14,8 @@ import com.xianmu.user.mapper.UserSettingsMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,12 +25,17 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class UserService {
 
+    private static final String USERNAME_ALREADY_EXISTS = "Username already exists";
+    private static final String PHONE_ALREADY_REGISTERED = "Phone number is already registered";
+    private static final String USER_NOT_FOUND = "User not found";
+    private static final String SETTINGS_NOT_FOUND = "User settings not found";
+
     private final UserMapper userMapper;
     private final UserSettingsMapper userSettingsMapper;
     private final RedisTemplate<String, Object> redisTemplate;
+    private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     public UserDTO getUserById(Long id) {
-        // 先查缓存
         String cacheKey = RedisConstant.USER_INFO + id;
         UserDTO cached = (UserDTO) redisTemplate.opsForValue().get(cacheKey);
         if (cached != null) {
@@ -51,24 +58,22 @@ public class UserService {
 
     @Transactional
     public UserDTO createUser(String username, String password, String nickname, String phone, String email) {
-        // 检查用户名是否已存在
         Long count = userMapper.selectCount(
                 new LambdaQueryWrapper<User>().eq(User::getUsername, username));
         if (count > 0) {
-            throw new BusinessException("用户名已存在");
+            throw new BusinessException(USERNAME_ALREADY_EXISTS);
         }
-        // 检查手机号
         if (phone != null && !phone.isEmpty()) {
             Long phoneCount = userMapper.selectCount(
                     new LambdaQueryWrapper<User>().eq(User::getPhone, phone));
             if (phoneCount > 0) {
-                throw new BusinessException("手机号已被注册");
+                throw new BusinessException(PHONE_ALREADY_REGISTERED);
             }
         }
 
         User user = new User();
         user.setUsername(username);
-        user.setPassword(password);
+        user.setPassword(encodePasswordIfNeeded(password));
         user.setNickname(nickname != null ? nickname : username);
         user.setPhone(phone);
         user.setEmail(email);
@@ -78,7 +83,6 @@ public class UserService {
         user.setRole(0);
         userMapper.insert(user);
 
-        // 创建默认设置
         UserSettings settings = new UserSettings();
         settings.setUserId(user.getId());
         settings.setPushEnabled(1);
@@ -94,15 +98,22 @@ public class UserService {
     public R<?> updateProfile(Long userId, UserDTO dto) {
         User user = userMapper.selectById(userId);
         if (user == null) {
-            throw new BusinessException("用户不存在");
+            throw new BusinessException(USER_NOT_FOUND);
         }
-        if (dto.getNickname() != null) user.setNickname(dto.getNickname());
-        if (dto.getEmail() != null) user.setEmail(dto.getEmail());
-        if (dto.getGender() != null) user.setGender(dto.getGender());
-        if (dto.getAvatar() != null) user.setAvatar(dto.getAvatar());
+        if (dto.getNickname() != null) {
+            user.setNickname(dto.getNickname());
+        }
+        if (dto.getEmail() != null) {
+            user.setEmail(dto.getEmail());
+        }
+        if (dto.getGender() != null) {
+            user.setGender(dto.getGender());
+        }
+        if (dto.getAvatar() != null) {
+            user.setAvatar(dto.getAvatar());
+        }
         userMapper.updateById(user);
 
-        // 清除缓存
         redisTemplate.delete(RedisConstant.USER_INFO + userId);
         return R.ok();
     }
@@ -121,7 +132,7 @@ public class UserService {
         UserSettings existing = userSettingsMapper.selectOne(
                 new LambdaQueryWrapper<UserSettings>().eq(UserSettings::getUserId, userId));
         if (existing == null) {
-            throw new BusinessException("设置不存在");
+            throw new BusinessException(SETTINGS_NOT_FOUND);
         }
         settings.setId(existing.getId());
         settings.setUserId(userId);
@@ -132,16 +143,16 @@ public class UserService {
     private UserDTO toDTO(User user) {
         UserDTO dto = new UserDTO();
         BeanUtils.copyProperties(user, dto);
-        if (dto.getRole() == null) dto.setRole(0);
+        if (dto.getRole() == null) {
+            dto.setRole(0);
+        }
         return dto;
     }
-
-    // ========== Admin ==========
 
     public IPage<UserDTO> listUsers(int page, int size, String keyword) {
         LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<>();
         if (keyword != null && !keyword.isEmpty()) {
-            wrapper.and(w -> w.like(User::getUsername, keyword)
+            wrapper.and(query -> query.like(User::getUsername, keyword)
                     .or().like(User::getNickname, keyword)
                     .or().like(User::getPhone, keyword));
         }
@@ -152,7 +163,9 @@ public class UserService {
 
     public void updateUserStatus(Long userId, Integer status) {
         User user = userMapper.selectById(userId);
-        if (user == null) throw new BusinessException("用户不存在");
+        if (user == null) {
+            throw new BusinessException(USER_NOT_FOUND);
+        }
         user.setStatus(status);
         userMapper.updateById(user);
         redisTemplate.delete(RedisConstant.USER_INFO + userId);
@@ -160,9 +173,18 @@ public class UserService {
 
     public void updateUserRole(Long userId, Integer role) {
         User user = userMapper.selectById(userId);
-        if (user == null) throw new BusinessException("用户不存在");
+        if (user == null) {
+            throw new BusinessException(USER_NOT_FOUND);
+        }
         user.setRole(role);
         userMapper.updateById(user);
         redisTemplate.delete(RedisConstant.USER_INFO + userId);
+    }
+
+    private String encodePasswordIfNeeded(String password) {
+        if (password == null || password.startsWith("$2a$") || password.startsWith("$2b$") || password.startsWith("$2y$")) {
+            return password;
+        }
+        return passwordEncoder.encode(password);
     }
 }

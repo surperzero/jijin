@@ -27,7 +27,7 @@
           </div>
         </div>
         <div v-if="c.replies.length" class="replies-wrap">
-          <div v-for="(r, ri) in (expandedComments.has(c.id) ? c.replies : c.replies.slice(0, 2))" :key="r.id" class="reply-item">
+          <div v-for="r in (expandedComments.has(c.id) ? c.replies : c.replies.slice(0, 2))" :key="r.id" class="reply-item">
             <div>{{ r.content }}</div>
             <div class="comment-actions">
               <span class="comment-time">{{ r.createdAt }}</span>

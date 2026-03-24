@@ -73,16 +73,14 @@ const flashNews = ref<any[]>([])
 const quota = ref<any>(null)
 
 onMounted(async () => {
-  try {
-    const [pRes, nRes, qRes]: any[] = await Promise.allSettled([
-      getPortfolioListApi(),
-      getFlashNewsApi(),
-      getAiQuotaApi(),
-    ])
-    if (pRes.status === 'fulfilled') portfolios.value = pRes.value?.data || []
-    if (nRes.status === 'fulfilled') flashNews.value = nRes.value?.data || []
-    if (qRes.status === 'fulfilled') quota.value = qRes.value?.data
-  } catch {}
+  const [pRes, nRes, qRes]: any[] = await Promise.allSettled([
+    getPortfolioListApi(),
+    getFlashNewsApi(),
+    getAiQuotaApi(),
+  ])
+  if (pRes.status === 'fulfilled') portfolios.value = pRes.value?.data || []
+  if (nRes.status === 'fulfilled') flashNews.value = nRes.value?.data || []
+  if (qRes.status === 'fulfilled') quota.value = qRes.value?.data
 })
 </script>
 

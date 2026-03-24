@@ -1,0 +1,51 @@
+name: Backend Quality
+
+on:
+  push:
+    paths:
+      - 'pom.xml'
+      - 'xianmu-ai/**'
+      - 'xianmu-auth/**'
+      - 'xianmu-common/**'
+      - 'xianmu-family/**'
+      - 'xianmu-gateway/**'
+      - 'xianmu-goal/**'
+      - 'xianmu-market/**'
+      - 'xianmu-news/**'
+      - 'xianmu-social/**'
+      - 'xianmu-trade/**'
+      - 'xianmu-user/**'
+      - '.github/workflows/backend-quality.yml'
+  pull_request:
+    paths:
+      - 'pom.xml'
+      - 'xianmu-ai/**'
+      - 'xianmu-auth/**'
+      - 'xianmu-common/**'
+      - 'xianmu-family/**'
+      - 'xianmu-gateway/**'
+      - 'xianmu-goal/**'
+      - 'xianmu-market/**'
+      - 'xianmu-news/**'
+      - 'xianmu-social/**'
+      - 'xianmu-trade/**'
+      - 'xianmu-user/**'
+      - '.github/workflows/backend-quality.yml'
+
+jobs:
+  backend-quality:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Verify backend modules
+        run: mvn -B -ntp verify

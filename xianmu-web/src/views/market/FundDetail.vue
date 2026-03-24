@@ -62,14 +62,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import * as echarts from 'echarts'
+import { use, init, type EChartsType } from 'echarts/core'
+import { LineChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
 import { Star, StarFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { getFundDetailApi, getFundNavApi } from '@/api/market'
 import { checkWatchlistApi, addWatchlistStockApi, removeWatchlistStockApi, getWatchlistGroupsApi, getWatchlistStocksApi } from '@/api/trade'
 import { formatPercent } from '@/utils/format'
+
+use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 
 const route = useRoute()
 const router = useRouter()
@@ -94,7 +99,10 @@ async function checkWatch() {
       const found = (stocksRes.data?.stocks || []).find((s: any) => s.code === code)
       watchStockId.value = found?.id ?? null
     }
-  } catch {}
+  } catch {
+    isWatched.value = false
+    watchStockId.value = null
+  }
 }
 
 async function toggleWatch() {
@@ -143,7 +151,7 @@ const periodDaysMap: Record<string, number> = {
   all: 3650,        // 成立以来（最多10年，避免首次加载过慢）
 }
 
-let chart: echarts.ECharts | null = null
+let chart: EChartsType | null = null
 
 async function loadChart(mode: string) {
   loading.value = true
@@ -153,7 +161,7 @@ async function loadChart(mode: string) {
     const navs = (navRes.data || []).reverse()
     if (!chartRef.value) return
     if (!chart) {
-      chart = echarts.init(chartRef.value)
+      chart = init(chartRef.value)
     }
     chart.setOption({
       tooltip: { trigger: 'axis' },
@@ -185,6 +193,11 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+})
+
+onBeforeUnmount(() => {
+  chart?.dispose()
+  chart = null
 })
 </script>
 

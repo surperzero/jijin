@@ -15,27 +15,28 @@ import java.util.List;
 @RequiredArgsConstructor
 public class MarketFeignController {
 
+    private static final String STOCK_NOT_FOUND = "Stock not found";
+    private static final String FUND_NOT_FOUND = "Fund not found";
+    private static final String REALTIME_FUND_FETCH_FAILED = "Failed to fetch real-time fund value";
+
     private final MarketService marketService;
 
     @GetMapping("/stock/{code}")
     public R<StockInfo> getStock(@PathVariable String code) {
         StockInfo stock = marketService.getStockByCode(code);
-        return stock != null ? R.ok(stock) : R.fail("股票不存在");
+        return stock != null ? R.ok(stock) : R.fail(STOCK_NOT_FOUND);
     }
 
     @GetMapping("/fund/{code}")
     public R<FundInfo> getFund(@PathVariable String code) {
         FundInfo fund = marketService.getFundByCode(code);
-        return fund != null ? R.ok(fund) : R.fail("基金不存在");
+        return fund != null ? R.ok(fund) : R.fail(FUND_NOT_FOUND);
     }
 
-    /**
-     * 实时获取基金估值（从 fundgz.1234567.com.cn 实时抓取，非数据库缓存）
-     */
     @GetMapping("/fund/{code}/realtime")
     public R<FundInfo> getFundRealtime(@PathVariable String code) {
         FundInfo fund = marketService.getFundRealtime(code);
-        return fund != null ? R.ok(fund) : R.fail("获取实时估值失败");
+        return fund != null ? R.ok(fund) : R.fail(REALTIME_FUND_FETCH_FAILED);
     }
 
     @GetMapping("/kline/{code}")

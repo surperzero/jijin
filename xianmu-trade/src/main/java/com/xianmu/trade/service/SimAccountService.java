@@ -14,6 +14,8 @@ import java.math.BigDecimal;
 @RequiredArgsConstructor
 public class SimAccountService {
 
+    private static final String INSUFFICIENT_BALANCE = "Insufficient balance";
+
     private final SimAccountMapper simAccountMapper;
 
     public SimAccount getOrCreateAccount(Long userId) {
@@ -35,7 +37,7 @@ public class SimAccountService {
     public void deductBalance(Long userId, BigDecimal amount) {
         SimAccount account = getOrCreateAccount(userId);
         if (account.getBalance().compareTo(amount) < 0) {
-            throw new BusinessException("余额不足");
+            throw new BusinessException(INSUFFICIENT_BALANCE);
         }
         account.setBalance(account.getBalance().subtract(amount));
         simAccountMapper.updateById(account);

@@ -90,6 +90,13 @@ const searchKeyword = ref('')
 const editingGroupId = ref<number | null>(null)
 const editingName = ref('')
 
+interface SearchSuggestion {
+  value: string
+  code: string
+  name: string
+  type: 1 | 2
+}
+
 // 分组
 async function loadGroups() {
   const res: any = await getWatchlistGroupsApi()
@@ -150,7 +157,7 @@ function formatChangePct(code: string) {
   return formatPercent(pct)
 }
 // 搜索添加
-async function handleSearch(query: string, cb: Function) {
+async function handleSearch(query: string, cb: (items: SearchSuggestion[]) => void) {
   if (!query?.trim()) { cb([]); return }
   try {
     const res: any = await searchMarketApi(query.trim())
@@ -173,7 +180,7 @@ async function handleSearch(query: string, cb: Function) {
   }
 }
 
-async function handleAddFromSearch(item: any) {
+async function handleAddFromSearch(item: SearchSuggestion) {
   searchKeyword.value = ''
   const targetGroupId = activeGroupId.value ?? groups.value[0]?.id
   if (!targetGroupId) {

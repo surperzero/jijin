@@ -5,6 +5,7 @@ import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
@@ -25,7 +26,6 @@ import java.util.List;
 @Component
 public class AuthGlobalFilter implements GlobalFilter, Ordered {
 
-    private static final String SECRET = "xianmu-secret-key-must-be-at-least-256-bits-long!!";
     private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
 
     private static final List<String> WHITE_LIST = List.of(
@@ -40,66 +40,64 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
     @Autowired
     private ReactiveStringRedisTemplate redisTemplate;
 
+    @Value("${xianmu.jwt.secret}")
+    private String jwtSecret;
+
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         String path = exchange.getRequest().getURI().getPath();
-
-        // 白名单放行
         for (String pattern : WHITE_LIST) {
             if (PATH_MATCHER.match(pattern, path)) {
                 return chain.filter(exchange);
             }
         }
 
-        // 获取Token
-        String token = exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
-        if (token == null || !token.startsWith("Bearer ")) {
-            exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
-            return exchange.getResponse().setComplete();
+        String authorization = exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            return unauthorized(exchange);
         }
-        token = token.substring(7);
+        String presentedToken = authorization.substring(7);
 
-        // 解析Token
         try {
-            SecretKey key = Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8));
+            SecretKey key = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
             Claims claims = Jwts.parser().verifyWith(key).build()
-                    .parseSignedClaims(token).getPayload();
+                    .parseSignedClaims(presentedToken).getPayload();
             String userId = claims.getSubject();
-
-            // 检查Redis中Token是否有效
             String redisKey = "xm:auth:token:" + userId;
-            return redisTemplate.hasKey(redisKey).flatMap(exists -> {
-                if (Boolean.FALSE.equals(exists)) {
-                    exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
-                    return exchange.getResponse().setComplete();
-                }
 
-                // 管理员路径保护
-                Integer roleVal = claims.get("role", Integer.class);
-                if (path.contains("/admin/")) {
-                    if (roleVal == null || roleVal != 1) {
-                        exchange.getResponse().setStatusCode(HttpStatus.FORBIDDEN);
-                        return exchange.getResponse().setComplete();
-                    }
-                }
+            return redisTemplate.opsForValue().get(redisKey)
+                    .flatMap(storedToken -> {
+                        if (!presentedToken.equals(storedToken)) {
+                            return unauthorized(exchange);
+                        }
 
-                // 将userId、username、role放入请求头传递给下游服务
-                ServerHttpRequest request = exchange.getRequest().mutate()
-                        .header("X-User-Id", userId)
-                        .header("X-Username", claims.get("username", String.class))
-                        .header("X-User-Role", String.valueOf(roleVal != null ? roleVal : 0))
-                        .build();
-                return chain.filter(exchange.mutate().request(request).build());
-            });
+                        Integer roleVal = claims.get("role", Integer.class);
+                        if (path.contains("/admin/") && (roleVal == null || roleVal != 1)) {
+                            exchange.getResponse().setStatusCode(HttpStatus.FORBIDDEN);
+                            return exchange.getResponse().setComplete();
+                        }
+
+                        ServerHttpRequest request = exchange.getRequest().mutate()
+                                .header("X-User-Id", userId)
+                                .header("X-Username", claims.get("username", String.class))
+                                .header("X-User-Role", String.valueOf(roleVal != null ? roleVal : 0))
+                                .build();
+                        return chain.filter(exchange.mutate().request(request).build());
+                    })
+                    .switchIfEmpty(Mono.defer(() -> unauthorized(exchange)));
         } catch (Exception e) {
-            log.warn("Token解析失败: {}", e.getMessage());
-            exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
-            return exchange.getResponse().setComplete();
+            log.warn("Token parse failed: {}", e.getMessage());
+            return unauthorized(exchange);
         }
     }
 
     @Override
     public int getOrder() {
         return -1;
+    }
+
+    private Mono<Void> unauthorized(ServerWebExchange exchange) {
+        exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
+        return exchange.getResponse().setComplete();
     }
 }

@@ -16,6 +16,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class InvestmentFootprintService {
 
+    private static final String FOOTPRINT_NOT_FOUND = "Footprint not found";
+
     private final InvestmentFootprintMapper footprintMapper;
 
     public void record(Long userId, Long portfolioId, Long familyId, String code, String name,
@@ -25,13 +27,13 @@ public class InvestmentFootprintService {
         footprint.setPortfolioId(portfolioId);
         footprint.setFamilyId(familyId);
         footprint.setTradeDate(LocalDate.now());
-        footprint.setActionType(direction); // 1=买入(加仓) 2=卖出(减仓)
+        footprint.setActionType(direction);
         footprint.setCode(code);
         footprint.setName(name);
         footprint.setAssetType(assetType);
         footprint.setQuantity(quantity);
         footprint.setAmount(amount);
-        footprint.setVisibility(0); // 默认公开
+        footprint.setVisibility(0);
         footprintMapper.insert(footprint);
     }
 
@@ -53,7 +55,7 @@ public class InvestmentFootprintService {
     public void toggleVisibility(Long userId, Long footprintId) {
         InvestmentFootprint footprint = footprintMapper.selectById(footprintId);
         if (footprint == null || !footprint.getUserId().equals(userId)) {
-            throw new BusinessException("足迹不存在");
+            throw new BusinessException(FOOTPRINT_NOT_FOUND);
         }
         footprint.setVisibility(footprint.getVisibility() == 0 ? 1 : 0);
         footprintMapper.updateById(footprint);
@@ -63,7 +65,7 @@ public class InvestmentFootprintService {
         LambdaQueryWrapper<InvestmentFootprint> wrapper = new LambdaQueryWrapper<InvestmentFootprint>()
                 .eq(InvestmentFootprint::getVisibility, 0);
         if (keyword != null && !keyword.isBlank()) {
-            wrapper.and(w -> w.like(InvestmentFootprint::getCode, keyword)
+            wrapper.and(query -> query.like(InvestmentFootprint::getCode, keyword)
                     .or().like(InvestmentFootprint::getName, keyword));
         }
         wrapper.orderByDesc(InvestmentFootprint::getTradeDate);

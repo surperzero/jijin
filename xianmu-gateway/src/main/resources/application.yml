@@ -9,9 +9,9 @@ spring:
   cloud:
     nacos:
       discovery:
-        server-addr: localhost:8848
+        server-addr: ${XIANMU_NACOS_ADDR:localhost:8848}
       config:
-        server-addr: localhost:8848
+        server-addr: ${XIANMU_NACOS_ADDR:localhost:8848}
         file-extension: yml
     gateway:
       routes:
@@ -56,8 +56,12 @@ spring:
             - Path=/news/**
   data:
     redis:
-      host: localhost
-      port: 6379
+      host: ${XIANMU_REDIS_HOST:localhost}
+      port: ${XIANMU_REDIS_PORT:6379}
+
+xianmu:
+  jwt:
+    secret: ${XIANMU_JWT_SECRET:xianmu-dev-secret-key-change-me-before-production!!}
 
 logging:
   level:

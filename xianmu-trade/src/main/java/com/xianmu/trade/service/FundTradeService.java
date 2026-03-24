@@ -5,10 +5,18 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.xianmu.common.constant.RedisConstant;
 import com.xianmu.common.exception.BusinessException;
 import com.xianmu.common.result.R;
-import com.xianmu.trade.entity.*;
+import com.xianmu.trade.entity.FundDcaPlan;
+import com.xianmu.trade.entity.Portfolio;
+import com.xianmu.trade.entity.Position;
+import com.xianmu.trade.entity.SimAccount;
+import com.xianmu.trade.entity.TradeOrder;
 import com.xianmu.trade.feign.MarketFeignClient;
 import com.xianmu.trade.feign.dto.MarketFundDTO;
-import com.xianmu.trade.mapper.*;
+import com.xianmu.trade.mapper.FundDcaPlanMapper;
+import com.xianmu.trade.mapper.PortfolioMapper;
+import com.xianmu.trade.mapper.PositionMapper;
+import com.xianmu.trade.mapper.SimAccountMapper;
+import com.xianmu.trade.mapper.TradeOrderMapper;
 import com.xianmu.trade.util.TradingDayUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,6 +41,19 @@ public class FundTradeService {
     private static final int TYPE_FUND = 1;
     private static final int PORTFOLIO_TYPE_SELF_HELD = 3;
     private static final BigDecimal MIN_BUY_AMOUNT = new BigDecimal("10");
+    private static final String MIN_BUY_AMOUNT_MESSAGE = "Minimum buy amount is 10";
+    private static final String DUPLICATE_SUBMISSION = "Duplicate submission";
+    private static final String INSUFFICIENT_BALANCE = "Insufficient balance";
+    private static final String INVALID_REDEMPTION_QUANTITY = "Redemption quantity must be greater than 0";
+    private static final String ORDER_NOT_FOUND = "Order not found";
+    private static final String ORDER_NOT_CANCELLABLE = "Only pending orders can be cancelled";
+    private static final String PORTFOLIO_NOT_FOUND = "Portfolio not found";
+    private static final String SELF_HELD_ONLY = "Only self-held fund portfolios support direct position import";
+    private static final String INVALID_HELD_AMOUNT = "Held amount must be greater than 0";
+    private static final String NAV_UNAVAILABLE = "Unable to fetch fund NAV, please try again later";
+    private static final String INSUFFICIENT_POSITION = "Insufficient position";
+    private static final String MIN_DCA_AMOUNT_MESSAGE = "Minimum DCA amount is 10";
+    private static final String DCA_PLAN_NOT_FOUND = "DCA plan not found";
 
     private final TradeOrderMapper tradeOrderMapper;
     private final PositionMapper positionMapper;
@@ -43,11 +64,6 @@ public class FundTradeService {
     private final RedisTemplate<String, Object> redisTemplate;
     private final InvestmentFootprintService footprintService;
 
-    // ========== 基金买卖（T+1） ==========
-
-    /**
-     * 基金申购 — T+1：余额立即扣除，持仓在结算日更新
-     */
     @Transactional
     public TradeOrder buyFund(Long userId, Long portfolioId, String code, String name,
                               BigDecimal amount, BigDecimal nav) {
@@ -58,130 +74,27 @@ public class FundTradeService {
     public TradeOrder buyFund(Long userId, Long portfolioId, String code, String name,
                               BigDecimal amount, BigDecimal nav, int settleDays) {
         if (amount.compareTo(MIN_BUY_AMOUNT) < 0) {
-            throw new BusinessException("最低申购金额为10元");
+            throw new BusinessException(MIN_BUY_AMOUNT_MESSAGE);
         }
 
         String lockKey = RedisConstant.LOCK_PREFIX + "trade:" + userId;
         Boolean locked = redisTemplate.opsForValue().setIfAbsent(lockKey, "1", 30, TimeUnit.SECONDS);
         if (Boolean.FALSE.equals(locked)) {
-            throw new BusinessException("请勿重复提交");
+            throw new BusinessException(DUPLICATE_SUBMISSION);
         }
 
         try {
             BigDecimal quantity = amount.divide(nav, 4, RoundingMode.HALF_UP);
             boolean isSelfHeld = isSelfHeldPortfolio(portfolioId);
 
-            // 自持基金不扣余额，普通组合扣余额
             if (!isSelfHeld) {
                 SimAccount account = getOrCreateAccount(userId);
                 if (account.getBalance().compareTo(amount) < 0) {
-                    throw new BusinessException("余额不足");
+                    throw new BusinessException(INSUFFICIENT_BALANCE);
                 }
                 account.setBalance(account.getBalance().subtract(amount));
                 simAccountMapper.updateById(account);
             }
-
-            TradeOrder order = new TradeOrder();
-            order.setOrderNo(UUID.randomUUID().toString().replace("-", "").substring(0, 32));
-            order.setUserId(userId);
-            order.setPortfolioId(portfolioId);
-            order.setCode(code);
-            order.setName(name);
-            order.setType(TYPE_FUND);
-            order.setDirection(1); // 买入
-            order.setQuantity(quantity);
-            order.setPrice(nav);
-            order.setAmount(amount.setScale(2, RoundingMode.HALF_UP));
-            order.setStatus(1); // 待确认
-            order.setSettleDate(TradingDayUtil.nextNTradingDay(LocalDate.now(), settleDays));
-            order.setSource(1);
-            tradeOrderMapper.insert(order);
-
-            footprintService.record(userId, portfolioId, null, code, name, TYPE_FUND, 1, quantity, amount.setScale(2, RoundingMode.HALF_UP));
-
-            // T+N：不更新持仓，等结算日确认
-            return order;
-        } finally {
-            redisTemplate.delete(lockKey);
-        }
-    }
-
-    /**
-     * 基金赎回 — T+1：份额立即扣除（防重复卖），余额在结算日增加
-     */
-    @Transactional
-    public TradeOrder sellFund(Long userId, Long portfolioId, String code, String name,
-                               BigDecimal quantity, BigDecimal nav) {
-        return sellFund(userId, portfolioId, code, name, quantity, nav, 1);
-    }
-
-    @Transactional
-    public TradeOrder sellFund(Long userId, Long portfolioId, String code, String name,
-                               BigDecimal quantity, BigDecimal nav, int settleDays) {
-        if (quantity.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException("赎回份额必须大于0");
-        }
-
-        String lockKey = RedisConstant.LOCK_PREFIX + "trade:" + userId;
-        Boolean locked = redisTemplate.opsForValue().setIfAbsent(lockKey, "1", 30, TimeUnit.SECONDS);
-        if (Boolean.FALSE.equals(locked)) {
-            throw new BusinessException("请勿重复提交");
-        }
-
-        try {
-            BigDecimal amount = quantity.multiply(nav).setScale(2, RoundingMode.HALF_UP);
-
-            // 立即扣除份额，防止重复卖出
-            updatePositionSell(portfolioId, code, quantity, nav);
-
-            TradeOrder order = new TradeOrder();
-            order.setOrderNo(UUID.randomUUID().toString().replace("-", "").substring(0, 32));
-            order.setUserId(userId);
-            order.setPortfolioId(portfolioId);
-            order.setCode(code);
-            order.setName(name);
-            order.setType(TYPE_FUND);
-            order.setDirection(2); // 卖出
-            order.setQuantity(quantity);
-            order.setPrice(nav);
-            order.setAmount(amount);
-            order.setStatus(1); // 待确认
-            order.setSettleDate(TradingDayUtil.nextNTradingDay(LocalDate.now(), settleDays));
-            order.setSource(1);
-            tradeOrderMapper.insert(order);
-
-            footprintService.record(userId, portfolioId, null, code, name, TYPE_FUND, 2, quantity, amount);
-
-            // T+N：不加余额，等结算日确认
-            return order;
-        } finally {
-            redisTemplate.delete(lockKey);
-        }
-    }
-
-    // ========== 家庭组合交易（跳过 SimAccount） ==========
-
-    @Transactional
-    public TradeOrder buyFundForFamily(Long userId, Long portfolioId, String code, String name,
-                                        BigDecimal amount, BigDecimal nav) {
-        return buyFundForFamily(userId, portfolioId, code, name, amount, nav, 1);
-    }
-
-    @Transactional
-    public TradeOrder buyFundForFamily(Long userId, Long portfolioId, String code, String name,
-                                        BigDecimal amount, BigDecimal nav, int settleDays) {
-        if (amount.compareTo(MIN_BUY_AMOUNT) < 0) {
-            throw new BusinessException("最低申购金额为10元");
-        }
-
-        String lockKey = RedisConstant.LOCK_PREFIX + "trade:" + userId;
-        Boolean locked = redisTemplate.opsForValue().setIfAbsent(lockKey, "1", 30, TimeUnit.SECONDS);
-        if (Boolean.FALSE.equals(locked)) {
-            throw new BusinessException("请勿重复提交");
-        }
-
-        try {
-            BigDecimal quantity = amount.divide(nav, 4, RoundingMode.HALF_UP);
 
             TradeOrder order = new TradeOrder();
             order.setOrderNo(UUID.randomUUID().toString().replace("-", "").substring(0, 32));
@@ -199,7 +112,16 @@ public class FundTradeService {
             order.setSource(1);
             tradeOrderMapper.insert(order);
 
-            footprintService.record(userId, portfolioId, null, code, name, TYPE_FUND, 1, quantity, amount.setScale(2, RoundingMode.HALF_UP));
+            footprintService.record(
+                    userId,
+                    portfolioId,
+                    null,
+                    code,
+                    name,
+                    TYPE_FUND,
+                    1,
+                    quantity,
+                    amount.setScale(2, RoundingMode.HALF_UP));
 
             return order;
         } finally {
@@ -208,27 +130,26 @@ public class FundTradeService {
     }
 
     @Transactional
-    public TradeOrder sellFundForFamily(Long userId, Long portfolioId, String code, String name,
-                                         BigDecimal quantity, BigDecimal nav) {
-        return sellFundForFamily(userId, portfolioId, code, name, quantity, nav, 1);
+    public TradeOrder sellFund(Long userId, Long portfolioId, String code, String name,
+                               BigDecimal quantity, BigDecimal nav) {
+        return sellFund(userId, portfolioId, code, name, quantity, nav, 1);
     }
 
     @Transactional
-    public TradeOrder sellFundForFamily(Long userId, Long portfolioId, String code, String name,
-                                         BigDecimal quantity, BigDecimal nav, int settleDays) {
+    public TradeOrder sellFund(Long userId, Long portfolioId, String code, String name,
+                               BigDecimal quantity, BigDecimal nav, int settleDays) {
         if (quantity.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException("赎回份额必须大于0");
+            throw new BusinessException(INVALID_REDEMPTION_QUANTITY);
         }
 
         String lockKey = RedisConstant.LOCK_PREFIX + "trade:" + userId;
         Boolean locked = redisTemplate.opsForValue().setIfAbsent(lockKey, "1", 30, TimeUnit.SECONDS);
         if (Boolean.FALSE.equals(locked)) {
-            throw new BusinessException("请勿重复提交");
+            throw new BusinessException(DUPLICATE_SUBMISSION);
         }
 
         try {
             BigDecimal amount = quantity.multiply(nav).setScale(2, RoundingMode.HALF_UP);
-
             updatePositionSell(portfolioId, code, quantity, nav);
 
             TradeOrder order = new TradeOrder();
@@ -255,11 +176,108 @@ public class FundTradeService {
         }
     }
 
-    // ========== T+1 结算 ==========
+    @Transactional
+    public TradeOrder buyFundForFamily(Long userId, Long portfolioId, String code, String name,
+                                       BigDecimal amount, BigDecimal nav) {
+        return buyFundForFamily(userId, portfolioId, code, name, amount, nav, 1);
+    }
 
-    /**
-     * 结算所有到期的待确认订单
-     */
+    @Transactional
+    public TradeOrder buyFundForFamily(Long userId, Long portfolioId, String code, String name,
+                                       BigDecimal amount, BigDecimal nav, int settleDays) {
+        if (amount.compareTo(MIN_BUY_AMOUNT) < 0) {
+            throw new BusinessException(MIN_BUY_AMOUNT_MESSAGE);
+        }
+
+        String lockKey = RedisConstant.LOCK_PREFIX + "trade:" + userId;
+        Boolean locked = redisTemplate.opsForValue().setIfAbsent(lockKey, "1", 30, TimeUnit.SECONDS);
+        if (Boolean.FALSE.equals(locked)) {
+            throw new BusinessException(DUPLICATE_SUBMISSION);
+        }
+
+        try {
+            BigDecimal quantity = amount.divide(nav, 4, RoundingMode.HALF_UP);
+
+            TradeOrder order = new TradeOrder();
+            order.setOrderNo(UUID.randomUUID().toString().replace("-", "").substring(0, 32));
+            order.setUserId(userId);
+            order.setPortfolioId(portfolioId);
+            order.setCode(code);
+            order.setName(name);
+            order.setType(TYPE_FUND);
+            order.setDirection(1);
+            order.setQuantity(quantity);
+            order.setPrice(nav);
+            order.setAmount(amount.setScale(2, RoundingMode.HALF_UP));
+            order.setStatus(1);
+            order.setSettleDate(TradingDayUtil.nextNTradingDay(LocalDate.now(), settleDays));
+            order.setSource(1);
+            tradeOrderMapper.insert(order);
+
+            footprintService.record(
+                    userId,
+                    portfolioId,
+                    null,
+                    code,
+                    name,
+                    TYPE_FUND,
+                    1,
+                    quantity,
+                    amount.setScale(2, RoundingMode.HALF_UP));
+
+            return order;
+        } finally {
+            redisTemplate.delete(lockKey);
+        }
+    }
+
+    @Transactional
+    public TradeOrder sellFundForFamily(Long userId, Long portfolioId, String code, String name,
+                                        BigDecimal quantity, BigDecimal nav) {
+        return sellFundForFamily(userId, portfolioId, code, name, quantity, nav, 1);
+    }
+
+    @Transactional
+    public TradeOrder sellFundForFamily(Long userId, Long portfolioId, String code, String name,
+                                        BigDecimal quantity, BigDecimal nav, int settleDays) {
+        if (quantity.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(INVALID_REDEMPTION_QUANTITY);
+        }
+
+        String lockKey = RedisConstant.LOCK_PREFIX + "trade:" + userId;
+        Boolean locked = redisTemplate.opsForValue().setIfAbsent(lockKey, "1", 30, TimeUnit.SECONDS);
+        if (Boolean.FALSE.equals(locked)) {
+            throw new BusinessException(DUPLICATE_SUBMISSION);
+        }
+
+        try {
+            BigDecimal amount = quantity.multiply(nav).setScale(2, RoundingMode.HALF_UP);
+            updatePositionSell(portfolioId, code, quantity, nav);
+
+            TradeOrder order = new TradeOrder();
+            order.setOrderNo(UUID.randomUUID().toString().replace("-", "").substring(0, 32));
+            order.setUserId(userId);
+            order.setPortfolioId(portfolioId);
+            order.setCode(code);
+            order.setName(name);
+            order.setType(TYPE_FUND);
+            order.setDirection(2);
+            order.setQuantity(quantity);
+            order.setPrice(nav);
+            order.setAmount(amount);
+            order.setStatus(1);
+            order.setSettleDate(TradingDayUtil.nextNTradingDay(LocalDate.now(), settleDays));
+            order.setSource(1);
+            tradeOrderMapper.insert(order);
+
+            footprintService.record(userId, portfolioId, null, code, name, TYPE_FUND, 2, quantity, amount);
+
+            return order;
+        } finally {
+            redisTemplate.delete(lockKey);
+        }
+    }
+
     @Transactional
     public int settlePendingOrders() {
         List<TradeOrder> pendingOrders = tradeOrderMapper.selectList(
@@ -274,7 +292,7 @@ public class FundTradeService {
                 settleOneOrder(order);
                 settled++;
             } catch (Exception e) {
-                log.error("结算订单失败, orderNo={}", order.getOrderNo(), e);
+                log.error("Failed to settle order {}", order.getOrderNo(), e);
             }
         }
         return settled;
@@ -282,24 +300,24 @@ public class FundTradeService {
 
     private void settleOneOrder(TradeOrder order) {
         boolean isSelfHeld = isSelfHeldPortfolio(order.getPortfolioId());
-
-        // 计算结算天数（从订单创建日到结算日的交易日数量）
         int settleDays = calculateSettleDays(order.getCreatedAt().toLocalDate(), order.getSettleDate());
 
         if (order.getDirection() == 1) {
-            // 买入确认：更新持仓
-            updatePositionBuy(order.getUserId(), order.getPortfolioId(),
-                    order.getCode(), order.getName(), order.getQuantity(), order.getPrice(), settleDays);
-        } else {
-            // 卖出确认：份额已扣，增加余额
-            if (!isSelfHeld) {
-                SimAccount account = getOrCreateAccount(order.getUserId());
-                account.setBalance(account.getBalance().add(order.getAmount()));
-                simAccountMapper.updateById(account);
-            }
+            updatePositionBuy(
+                    order.getUserId(),
+                    order.getPortfolioId(),
+                    order.getCode(),
+                    order.getName(),
+                    order.getQuantity(),
+                    order.getPrice(),
+                    settleDays);
+        } else if (!isSelfHeld) {
+            SimAccount account = getOrCreateAccount(order.getUserId());
+            account.setBalance(account.getBalance().add(order.getAmount()));
+            simAccountMapper.updateById(account);
         }
 
-        order.setStatus(2); // 已成交
+        order.setStatus(2);
         tradeOrderMapper.updateById(order);
     }
 
@@ -312,77 +330,57 @@ public class FundTradeService {
                 days++;
             }
         }
-        return days > 0 ? days : 1; // 默认至少 T+1
+        return days > 0 ? days : 1;
     }
 
-    // ========== 撤单 ==========
-
-    /**
-     * 撤销待确认订单
-     */
     @Transactional
     public void cancelOrder(Long userId, Long orderId) {
         TradeOrder order = tradeOrderMapper.selectById(orderId);
         if (order == null || !order.getUserId().equals(userId)) {
-            throw new BusinessException("订单不存在");
+            throw new BusinessException(ORDER_NOT_FOUND);
         }
         if (order.getStatus() != 1) {
-            throw new BusinessException("只能撤销待确认的订单");
+            throw new BusinessException(ORDER_NOT_CANCELLABLE);
         }
 
         boolean isSelfHeld = isSelfHeldPortfolio(order.getPortfolioId());
 
         if (order.getDirection() == 1) {
-            // 买入撤单：退回余额
             if (!isSelfHeld) {
                 SimAccount account = getOrCreateAccount(userId);
                 account.setBalance(account.getBalance().add(order.getAmount()));
                 simAccountMapper.updateById(account);
             }
         } else {
-            // 卖出撤单：恢复持仓份额
-            updatePositionBuy(order.getUserId(), order.getPortfolioId(),
-                    order.getCode(), order.getName(), order.getQuantity(), order.getPrice());
+            updatePositionBuy(order.getUserId(), order.getPortfolioId(), order.getCode(), order.getName(), order.getQuantity(), order.getPrice());
         }
 
-        order.setStatus(3); // 已撤单
+        order.setStatus(3);
         tradeOrderMapper.updateById(order);
     }
 
-    // ========== 自持基金直接添加 ==========
-
-    /**
-     * 自持基金 — 直接添加持仓（即时生效，不走T+1）
-     * @param amount 持有金额（投入成本）
-     * @param profit 持有收益
-     */
     @Transactional
     public void addSelfHeldPosition(Long userId, Long portfolioId, String code, String name,
-                                     BigDecimal amount, BigDecimal profit) {
+                                    BigDecimal amount, BigDecimal profit) {
         Portfolio portfolio = portfolioMapper.selectById(portfolioId);
         if (portfolio == null || !portfolio.getUserId().equals(userId)) {
-            throw new BusinessException("组合不存在");
+            throw new BusinessException(PORTFOLIO_NOT_FOUND);
         }
         if (portfolio.getType() != PORTFOLIO_TYPE_SELF_HELD) {
-            throw new BusinessException("仅自持基金组合支持直接添加");
+            throw new BusinessException(SELF_HELD_ONLY);
         }
         if (amount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException("持有金额必须大于0");
+            throw new BusinessException(INVALID_HELD_AMOUNT);
         }
 
-        // 获取当前净值来计算份额
         BigDecimal currentNav = fetchCurrentNav(code);
         if (currentNav == null || currentNav.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException("无法获取基金净值，请稍后重试");
+            throw new BusinessException(NAV_UNAVAILABLE);
         }
 
-        // 市值 = 持有金额 + 持有收益
         BigDecimal marketValue = amount.add(profit != null ? profit : BigDecimal.ZERO);
-        // 份额 = 市值 / 当前净值
         BigDecimal shares = marketValue.divide(currentNav, 4, RoundingMode.HALF_UP);
-        // 成本价 = 持有金额 / 份额
         BigDecimal costPrice = amount.divide(shares, 4, RoundingMode.HALF_UP);
-
         updatePositionBuy(userId, portfolioId, code, name, shares, costPrice);
     }
 
@@ -399,20 +397,18 @@ public class FundTradeService {
                 return fund.getNav();
             }
         } catch (Exception e) {
-            log.warn("获取基金 {} 实时净值失败", code, e);
+            log.warn("Failed to fetch real-time NAV for fund {}", code, e);
         }
         return null;
     }
 
-    // ========== 持仓更新 ==========
-
     public void updatePositionBuy(Long userId, Long portfolioId, String code, String name,
-                            BigDecimal quantity, BigDecimal nav) {
+                                  BigDecimal quantity, BigDecimal nav) {
         updatePositionBuy(userId, portfolioId, code, name, quantity, nav, 1);
     }
 
     public void updatePositionBuy(Long userId, Long portfolioId, String code, String name,
-                            BigDecimal quantity, BigDecimal nav, int settleDays) {
+                                  BigDecimal quantity, BigDecimal nav, int settleDays) {
         Position position = positionMapper.selectOne(
                 new LambdaQueryWrapper<Position>()
                         .eq(Position::getPortfolioId, portfolioId)
@@ -454,7 +450,7 @@ public class FundTradeService {
                         .eq(Position::getType, TYPE_FUND));
 
         if (position == null || position.getQuantity().compareTo(quantity) < 0) {
-            throw new BusinessException("持仓份额不足");
+            throw new BusinessException(INSUFFICIENT_POSITION);
         }
         BigDecimal newQty = position.getQuantity().subtract(quantity);
         if (newQty.compareTo(BigDecimal.ZERO) == 0) {
@@ -466,8 +462,6 @@ public class FundTradeService {
         }
     }
 
-    // ========== 订单查询 ==========
-
     public Page<TradeOrder> listOrders(Long userId, int page, int size) {
         return tradeOrderMapper.selectPage(new Page<>(page, size),
                 new LambdaQueryWrapper<TradeOrder>()
@@ -476,12 +470,10 @@ public class FundTradeService {
                         .orderByDesc(TradeOrder::getCreatedAt));
     }
 
-    // ========== 定投计划 ==========
-
     public FundDcaPlan createDcaPlan(Long userId, Long portfolioId, String code, String name,
                                      BigDecimal amount, Integer frequency, Integer executeDay) {
         if (amount.compareTo(MIN_BUY_AMOUNT) < 0) {
-            throw new BusinessException("最低定投金额为10元");
+            throw new BusinessException(MIN_DCA_AMOUNT_MESSAGE);
         }
         FundDcaPlan plan = new FundDcaPlan();
         plan.setUserId(userId);
@@ -509,7 +501,7 @@ public class FundTradeService {
     public void cancelDcaPlan(Long userId, Long planId) {
         FundDcaPlan plan = fundDcaPlanMapper.selectById(planId);
         if (plan == null || !plan.getUserId().equals(userId)) {
-            throw new BusinessException("定投计划不存在");
+            throw new BusinessException(DCA_PLAN_NOT_FOUND);
         }
         plan.setStatus(0);
         fundDcaPlanMapper.updateById(plan);
@@ -538,8 +530,6 @@ public class FundTradeService {
             return candidate;
         }
     }
-
-    // ========== 工具方法 ==========
 
     private boolean isSelfHeldPortfolio(Long portfolioId) {
         Portfolio portfolio = portfolioMapper.selectById(portfolioId);

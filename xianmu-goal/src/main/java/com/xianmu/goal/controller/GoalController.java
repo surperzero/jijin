@@ -17,6 +17,8 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class GoalController {
 
+    private static final String GOAL_NOT_FOUND = "Goal not found";
+
     private final GoalService goalService;
 
     @PostMapping
@@ -24,9 +26,12 @@ public class GoalController {
         String deadlineStr = body.get("deadline") != null ? body.get("deadline").toString() : null;
         LocalDate deadline = null;
         if (deadlineStr != null && !deadlineStr.isEmpty()) {
-            deadline = deadlineStr.contains("T") ? LocalDate.parse(deadlineStr.substring(0, 10)) : LocalDate.parse(deadlineStr);
+            deadline = deadlineStr.contains("T")
+                    ? LocalDate.parse(deadlineStr.substring(0, 10))
+                    : LocalDate.parse(deadlineStr);
         }
-        return R.ok(goalService.create(userId,
+        return R.ok(goalService.create(
+                userId,
                 (String) body.get("name"),
                 Integer.parseInt(body.get("scene").toString()),
                 new BigDecimal(body.get("targetAmount").toString()),
@@ -40,9 +45,9 @@ public class GoalController {
     }
 
     @GetMapping("/{id}")
-    public R<InvestGoal> get(@PathVariable Long id) {
-        InvestGoal g = goalService.getById(id);
-        return g != null ? R.ok(g) : R.fail("目标不存在");
+    public R<InvestGoal> get(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id) {
+        InvestGoal goal = goalService.getById(userId, id);
+        return goal != null ? R.ok(goal) : R.fail(GOAL_NOT_FOUND);
     }
 
     @PutMapping("/{id}")
@@ -58,29 +63,29 @@ public class GoalController {
     }
 
     @GetMapping("/{id}/portfolios")
-    public R<List<PortfolioDTO>> getGoalPortfolios(@PathVariable Long id) {
-        return R.ok(goalService.getGoalPortfolios(id));
+    public R<List<PortfolioDTO>> getGoalPortfolios(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id) {
+        return R.ok(goalService.getGoalPortfolios(userId, id));
     }
 
     @GetMapping("/{id}/unlinked-portfolios")
     public R<List<PortfolioDTO>> getUnlinkedPortfolios(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id) {
-        return R.ok(goalService.getUnlinkedPortfolios(userId));
+        return R.ok(goalService.getUnlinkedPortfolios(userId, id));
     }
 
     @PostMapping("/{id}/bindPortfolio")
-    public R<?> bindPortfolio(@PathVariable Long id, @RequestParam Long portfolioId) {
-        goalService.bindPortfolio(id, portfolioId);
+    public R<?> bindPortfolio(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id, @RequestParam Long portfolioId) {
+        goalService.bindPortfolio(userId, id, portfolioId);
         return R.ok();
     }
 
     @PostMapping("/{id}/unbindPortfolio")
-    public R<?> unbindPortfolio(@PathVariable Long id, @RequestParam Long portfolioId) {
-        goalService.unbindPortfolio(id, portfolioId);
+    public R<?> unbindPortfolio(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id, @RequestParam Long portfolioId) {
+        goalService.unbindPortfolio(userId, id, portfolioId);
         return R.ok();
     }
 
     @GetMapping("/{id}/progress")
-    public R<Map<String, Object>> progress(@PathVariable Long id) {
-        return R.ok(goalService.getProgress(id));
+    public R<Map<String, Object>> progress(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id) {
+        return R.ok(goalService.getProgress(userId, id));
     }
 }

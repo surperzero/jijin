@@ -4,8 +4,12 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.xianmu.common.constant.RedisConstant;
 import com.xianmu.common.exception.BusinessException;
-import com.xianmu.trade.entity.*;
-import com.xianmu.trade.mapper.*;
+import com.xianmu.trade.entity.Position;
+import com.xianmu.trade.entity.SimAccount;
+import com.xianmu.trade.entity.TradeOrder;
+import com.xianmu.trade.mapper.PositionMapper;
+import com.xianmu.trade.mapper.SimAccountMapper;
+import com.xianmu.trade.mapper.TradeOrderMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
@@ -21,6 +25,10 @@ import java.util.concurrent.TimeUnit;
 public class StockTradeService {
 
     private static final int TYPE_STOCK = 2;
+    private static final String INVALID_STOCK_QUANTITY = "Stock quantity must be a positive integer";
+    private static final String DUPLICATE_SUBMISSION = "Duplicate submission";
+    private static final String INSUFFICIENT_BALANCE = "Insufficient balance";
+    private static final String INSUFFICIENT_POSITION = "Insufficient position";
 
     private final TradeOrderMapper tradeOrderMapper;
     private final PositionMapper positionMapper;
@@ -30,29 +38,27 @@ public class StockTradeService {
 
     @Transactional
     public TradeOrder placeOrder(Long userId, Long portfolioId, String code, String name,
-                                  Integer direction, BigDecimal quantity, BigDecimal price) {
-        // quantity 必须为正整数
+                                 Integer direction, BigDecimal quantity, BigDecimal price) {
         if (quantity.stripTrailingZeros().scale() > 0 || quantity.compareTo(BigDecimal.ONE) < 0) {
-            throw new BusinessException("股票数量必须为正整数");
+            throw new BusinessException(INVALID_STOCK_QUANTITY);
         }
 
         String lockKey = RedisConstant.LOCK_PREFIX + "trade:" + userId;
         Boolean locked = redisTemplate.opsForValue().setIfAbsent(lockKey, "1", 30, TimeUnit.SECONDS);
         if (Boolean.FALSE.equals(locked)) {
-            throw new BusinessException("请勿重复提交");
+            throw new BusinessException(DUPLICATE_SUBMISSION);
         }
 
         try {
             BigDecimal amount = price.multiply(quantity).setScale(2, RoundingMode.HALF_UP);
-
             SimAccount account = getOrCreateAccount(userId);
 
-            if (direction == 1) { // 买入
+            if (direction == 1) {
                 if (account.getBalance().compareTo(amount) < 0) {
-                    throw new BusinessException("余额不足");
+                    throw new BusinessException(INSUFFICIENT_BALANCE);
                 }
                 account.setBalance(account.getBalance().subtract(amount));
-            } else { // 卖出 — 余额回加
+            } else {
                 account.setBalance(account.getBalance().add(amount));
             }
 
@@ -73,7 +79,6 @@ public class StockTradeService {
 
             updatePosition(userId, portfolioId, code, name, direction, quantity, price);
             simAccountMapper.updateById(account);
-
             footprintService.record(userId, portfolioId, null, code, name, TYPE_STOCK, direction, quantity, amount);
 
             return order;
@@ -84,15 +89,15 @@ public class StockTradeService {
 
     @Transactional
     public TradeOrder placeOrderForFamily(Long userId, Long portfolioId, String code, String name,
-                                           Integer direction, BigDecimal quantity, BigDecimal price) {
+                                          Integer direction, BigDecimal quantity, BigDecimal price) {
         if (quantity.stripTrailingZeros().scale() > 0 || quantity.compareTo(BigDecimal.ONE) < 0) {
-            throw new BusinessException("股票数量必须为正整数");
+            throw new BusinessException(INVALID_STOCK_QUANTITY);
         }
 
         String lockKey = RedisConstant.LOCK_PREFIX + "trade:" + userId;
         Boolean locked = redisTemplate.opsForValue().setIfAbsent(lockKey, "1", 30, TimeUnit.SECONDS);
         if (Boolean.FALSE.equals(locked)) {
-            throw new BusinessException("请勿重复提交");
+            throw new BusinessException(DUPLICATE_SUBMISSION);
         }
 
         try {
@@ -114,8 +119,6 @@ public class StockTradeService {
             tradeOrderMapper.insert(order);
 
             updatePosition(userId, portfolioId, code, name, direction, quantity, price);
-
-            // 查询 familyId
             footprintService.record(userId, portfolioId, null, code, name, TYPE_STOCK, direction, quantity, amount);
 
             return order;
@@ -125,14 +128,14 @@ public class StockTradeService {
     }
 
     private void updatePosition(Long userId, Long portfolioId, String code, String name,
-                                 Integer direction, BigDecimal quantity, BigDecimal price) {
+                                Integer direction, BigDecimal quantity, BigDecimal price) {
         Position position = positionMapper.selectOne(
                 new LambdaQueryWrapper<Position>()
                         .eq(Position::getPortfolioId, portfolioId)
                         .eq(Position::getCode, code)
                         .eq(Position::getType, TYPE_STOCK));
 
-        if (direction == 1) { // 买入
+        if (direction == 1) {
             if (position == null) {
                 position = new Position();
                 position.setPortfolioId(portfolioId);
@@ -157,9 +160,9 @@ public class StockTradeService {
                 position.setMarketValue(price.multiply(totalQty));
                 positionMapper.updateById(position);
             }
-        } else { // 卖出
+        } else {
             if (position == null || position.getQuantity().compareTo(quantity) < 0) {
-                throw new BusinessException("持仓不足");
+                throw new BusinessException(INSUFFICIENT_POSITION);
             }
             BigDecimal newQty = position.getQuantity().subtract(quantity);
             if (newQty.compareTo(BigDecimal.ZERO) == 0) {
@@ -181,7 +184,7 @@ public class StockTradeService {
     }
 
     public void addPosition(Long userId, Long portfolioId, String code, String name,
-                             BigDecimal quantity, BigDecimal price) {
+                            BigDecimal quantity, BigDecimal price) {
         updatePosition(userId, portfolioId, code, name, 1, quantity, price);
     }
 

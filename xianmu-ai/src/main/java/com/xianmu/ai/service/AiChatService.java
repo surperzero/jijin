@@ -19,13 +19,25 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.LocalDate;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class AiChatService {
+
+    private static final String SESSION_NOT_FOUND = "Chat session not found";
+    private static final String AI_QUOTA_EXHAUSTED = "AI quota has been exhausted and will reset next month";
+    private static final String SYSTEM_PROMPT =
+            "You are Xianmu AI, an investment assistant. Reply in concise, professional Simplified Chinese plain text. "
+                    + "Do not use Markdown syntax such as headings, bullets, or emphasis markers.";
+    private static final String AI_SERVICE_UNAVAILABLE = "AI service is temporarily unavailable. Please try again later.";
+    private static final String AI_SERVICE_ERROR = "AI service error: ";
 
     private final AiChatSessionMapper sessionMapper;
     private final AiChatMessageMapper messageMapper;
@@ -43,25 +55,10 @@ public class AiChatService {
 
     @Transactional
     public AiChatMessage chat(Long userId, Long sessionId, String message) {
-        // 检查额度
         checkQuota(userId);
 
-        // 获取或创建会话
-        AiChatSession session;
-        if (sessionId != null) {
-            session = sessionMapper.selectById(sessionId);
-            if (session == null || !session.getUserId().equals(userId)) {
-                throw new BusinessException("会话不存在");
-            }
-        } else {
-            session = new AiChatSession();
-            session.setUserId(userId);
-            session.setTitle(message.length() > 50 ? message.substring(0, 50) : message);
-            session.setMsgCount(0);
-            sessionMapper.insert(session);
-        }
+        AiChatSession session = resolveOwnedSession(userId, sessionId, message);
 
-        // 保存用户消息
         AiChatMessage userMsg = new AiChatMessage();
         userMsg.setSessionId(session.getId());
         userMsg.setRole("user");
@@ -69,10 +66,8 @@ public class AiChatService {
         userMsg.setTokens(message.length());
         messageMapper.insert(userMsg);
 
-        // 调用AI API获取回复
         String aiReply = callAiApi(session.getId(), message);
 
-        // 保存AI回复
         AiChatMessage aiMsg = new AiChatMessage();
         aiMsg.setSessionId(session.getId());
         aiMsg.setRole("assistant");
@@ -80,11 +75,9 @@ public class AiChatService {
         aiMsg.setTokens(aiReply.length());
         messageMapper.insert(aiMsg);
 
-        // 更新会话
         session.setMsgCount(session.getMsgCount() + 2);
         sessionMapper.updateById(session);
 
-        // 扣减额度
         deductQuota(userId);
 
         return aiMsg;
@@ -97,7 +90,8 @@ public class AiChatService {
                         .orderByDesc(AiChatSession::getUpdatedAt));
     }
 
-    public List<AiChatMessage> getHistory(Long sessionId) {
+    public List<AiChatMessage> getHistory(Long userId, Long sessionId) {
+        resolveOwnedSession(userId, sessionId, null);
         return messageMapper.selectList(
                 new LambdaQueryWrapper<AiChatMessage>()
                         .eq(AiChatMessage::getSessionId, sessionId)
@@ -126,7 +120,7 @@ public class AiChatService {
             quotaMapper.updateById(quota);
         }
         if (quota.getUsedQuota() >= quota.getTotalQuota()) {
-            throw new BusinessException("AI使用额度已用完，下月重置");
+            throw new BusinessException(AI_QUOTA_EXHAUSTED);
         }
     }
 
@@ -136,6 +130,24 @@ public class AiChatService {
         quotaMapper.updateById(quota);
     }
 
+    private AiChatSession resolveOwnedSession(Long userId, Long sessionId, String seedTitle) {
+        if (sessionId != null) {
+            AiChatSession session = sessionMapper.selectById(sessionId);
+            if (session == null || !session.getUserId().equals(userId)) {
+                throw new BusinessException(SESSION_NOT_FOUND);
+            }
+            return session;
+        }
+
+        AiChatSession session = new AiChatSession();
+        session.setUserId(userId);
+        session.setTitle(seedTitle != null && seedTitle.length() > 50 ? seedTitle.substring(0, 50) : seedTitle);
+        session.setMsgCount(0);
+        sessionMapper.insert(session);
+        return session;
+    }
+
+    @SuppressWarnings("unchecked")
     private String callAiApi(Long sessionId, String userMessage) {
         try {
             List<AiChatMessage> history = messageMapper.selectList(
@@ -149,15 +161,15 @@ public class AiChatService {
 
             Map<String, String> systemMsg = new HashMap<>();
             systemMsg.put("role", "system");
-            systemMsg.put("content", "你是闲牧AI投资助手。请用简洁专业的中文回答，使用纯文本格式，不要使用markdown语法（如##、**、--、>等符号），直接用换行和缩进组织内容。");
+            systemMsg.put("content", SYSTEM_PROMPT);
             messages.add(systemMsg);
 
             messages.addAll(history.stream()
                     .map(msg -> {
-                        Map<String, String> m = new HashMap<>();
-                        m.put("role", msg.getRole());
-                        m.put("content", msg.getContent());
-                        return m;
+                        Map<String, String> mapped = new HashMap<>();
+                        mapped.put("role", msg.getRole());
+                        mapped.put("content", msg.getContent());
+                        return mapped;
                     })
                     .collect(Collectors.toList()));
 
@@ -186,10 +198,10 @@ public class AiChatService {
                     return (String) message.get("content");
                 }
             }
-            return "AI服务暂时无法响应，请稍后再试。";
+            return AI_SERVICE_UNAVAILABLE;
         } catch (Exception e) {
-            log.error("调用AI API失败", e);
-            return "AI服务出现错误：" + e.getMessage();
+            log.error("Failed to call AI API", e);
+            return AI_SERVICE_ERROR + e.getMessage();
         }
     }
 }

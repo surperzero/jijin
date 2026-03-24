@@ -47,14 +47,35 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, shallowRef } from 'vue'
+import { ref, onMounted, onBeforeUnmount, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import * as echarts from 'echarts'
+import { use, init, type EChartsType } from 'echarts/core'
+import { LineChart, BarChart, CandlestickChart } from 'echarts/charts'
+import {
+  AxisPointerComponent,
+  DataZoomComponent,
+  GridComponent,
+  LegendComponent,
+  TooltipComponent,
+} from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
 import { Star, StarFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { getStockDetailApi, getStockKlineApi, getStockTrendsApi } from '@/api/market'
 import { checkWatchlistApi, addWatchlistStockApi, removeWatchlistStockApi, getWatchlistGroupsApi, getWatchlistStocksApi } from '@/api/trade'
 import { formatPercent } from '@/utils/format'
+
+use([
+  LineChart,
+  BarChart,
+  CandlestickChart,
+  AxisPointerComponent,
+  DataZoomComponent,
+  GridComponent,
+  LegendComponent,
+  TooltipComponent,
+  CanvasRenderer,
+])
 
 const route = useRoute()
 const router = useRouter()
@@ -63,7 +84,7 @@ const loading = ref(false)
 const stock = ref<any>(null)
 const chartRef = ref<HTMLElement>()
 const chartMode = ref('101')
-const chartInstance = shallowRef<echarts.ECharts>()
+const chartInstance = shallowRef<EChartsType>()
 
 // 自选状态
 const isWatched = ref(false)
@@ -79,7 +100,10 @@ async function checkWatch() {
       const found = (stocksRes.data?.stocks || []).find((s: any) => s.code === code)
       watchStockId.value = found?.id ?? null
     }
-  } catch {}
+  } catch {
+    isWatched.value = false
+    watchStockId.value = null
+  }
 }
 
 async function toggleWatch() {
@@ -217,7 +241,7 @@ async function loadKline() {
     const klines = res.data || []
     if (!chartRef.value) return
     if (!chartInstance.value) {
-      chartInstance.value = echarts.init(chartRef.value)
+      chartInstance.value = init(chartRef.value)
     }
     if (klines.length) {
       chartInstance.value.setOption(buildChartOption(klines), true)
@@ -237,7 +261,7 @@ async function loadTrends() {
     const preClose = data.preClose || 0
     if (!chartRef.value) return
     if (!chartInstance.value) {
-      chartInstance.value = echarts.init(chartRef.value)
+      chartInstance.value = init(chartRef.value)
     }
     if (trends.length) {
       chartInstance.value.setOption(buildTrendsOption(trends, preClose), true)
@@ -267,6 +291,11 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+})
+
+onBeforeUnmount(() => {
+  chartInstance.value?.dispose()
+  chartInstance.value = undefined
 })
 </script>
 

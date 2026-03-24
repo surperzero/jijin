@@ -18,6 +18,8 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AiController {
 
+    private static final String REPORT_NOT_FOUND = "AI report not found";
+
     private final AiChatService aiChatService;
     private final AiReportService aiReportService;
 
@@ -27,9 +29,9 @@ public class AiController {
     }
 
     @GetMapping("/diagnose/report/{id}")
-    public R<AiReport> getReport(@PathVariable Long id) {
-        AiReport r = aiReportService.getReport(id);
-        return r != null ? R.ok(r) : R.fail("报告不存在");
+    public R<AiReport> getReport(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id) {
+        AiReport report = aiReportService.getReport(userId, id);
+        return report != null ? R.ok(report) : R.fail(REPORT_NOT_FOUND);
     }
 
     @PostMapping("/chat")
@@ -44,8 +46,8 @@ public class AiController {
     }
 
     @GetMapping("/chat/history/{sessionId}")
-    public R<List<AiChatMessage>> chatHistory(@PathVariable Long sessionId) {
-        return R.ok(aiChatService.getHistory(sessionId));
+    public R<List<AiChatMessage>> chatHistory(@RequestHeader("X-User-Id") Long userId, @PathVariable Long sessionId) {
+        return R.ok(aiChatService.getHistory(userId, sessionId));
     }
 
     @GetMapping("/quota")

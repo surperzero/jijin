@@ -9,23 +9,23 @@ spring:
   cloud:
     nacos:
       discovery:
-        server-addr: localhost:8848
+        server-addr: ${XIANMU_NACOS_ADDR:localhost:8848}
       config:
-        server-addr: localhost:8848
+        server-addr: ${XIANMU_NACOS_ADDR:localhost:8848}
         file-extension: yml
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://localhost:3306/xianmu_user?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai
-    username: root
-    password: 123456
+    url: jdbc:mysql://${XIANMU_DB_HOST:localhost}:${XIANMU_DB_PORT:3306}/xianmu_user?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai
+    username: ${XIANMU_DB_USERNAME:root}
+    password: ${XIANMU_DB_PASSWORD:change-me}
     druid:
       initial-size: 5
       min-idle: 5
       max-active: 20
   data:
     redis:
-      host: localhost
-      port: 6379
+      host: ${XIANMU_REDIS_HOST:localhost}
+      port: ${XIANMU_REDIS_PORT:6379}
 
 mybatis-plus:
   mapper-locations: classpath:mapper/*.xml

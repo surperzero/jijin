@@ -6,6 +6,7 @@ import com.xianmu.ai.feign.TradeFeignClient;
 import com.xianmu.ai.feign.dto.PortfolioDTO;
 import com.xianmu.ai.feign.dto.PositionDTO;
 import com.xianmu.ai.mapper.AiReportMapper;
+import com.xianmu.common.exception.BusinessException;
 import com.xianmu.common.result.R;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -16,12 +17,22 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class AiReportService {
+
+    private static final String REPORT_NOT_FOUND = "AI report not found";
+    private static final String PORTFOLIO_NOT_FOUND = "Portfolio not found";
+    private static final String REPORT_TITLE_PREFIX = "Portfolio diagnosis report - ";
+    private static final String UNKNOWN_PORTFOLIO = "Unknown portfolio";
+    private static final String REPORT_SERVICE_UNAVAILABLE = "AI diagnosis service is temporarily unavailable. Please try again later.";
+    private static final String REPORT_SERVICE_ERROR = "AI diagnosis service error: ";
 
     private final AiReportMapper reportMapper;
     private final AiChatService aiChatService;
@@ -38,90 +49,92 @@ public class AiReportService {
     private String aiModel;
 
     public AiReport diagnosePortfolio(Long userId, Long portfolioId) {
-        // 检查额度
         aiChatService.checkQuota(userId);
 
-        // 获取组合信息
-        R<PortfolioDTO> portfolioResult = tradeFeignClient.getPortfolio(portfolioId);
-        PortfolioDTO portfolio = portfolioResult.getData();
-
-        // 获取持仓数据
+        PortfolioDTO portfolio = getOwnedPortfolio(userId, portfolioId);
         R<List<PositionDTO>> positionResult = tradeFeignClient.getPositions(portfolioId);
         List<PositionDTO> positions = positionResult.getData();
 
-        // 构建提示词
         String prompt = buildDiagnosePrompt(portfolio, positions);
-
-        // 调用AI生成诊断报告
         String aiContent = callAiForReport(prompt);
-
-        // 提取评分（从AI回复中解析，默认75）
         int score = extractScore(aiContent);
 
         AiReport report = new AiReport();
         report.setUserId(userId);
         report.setPortfolioId(portfolioId);
         report.setType(1);
-        report.setTitle("投资组合诊断报告 - " + (portfolio != null ? portfolio.getName() : "未知组合"));
+        report.setTitle(REPORT_TITLE_PREFIX + (portfolio != null ? portfolio.getName() : UNKNOWN_PORTFOLIO));
         report.setContent(aiContent);
         report.setScore(score);
         report.setModel(aiModel);
         report.setTokensUsed(aiContent.length());
         reportMapper.insert(report);
 
-        // 扣减额度
         aiChatService.deductQuota(userId);
-
         return report;
     }
 
-    public AiReport getReport(Long id) {
-        return reportMapper.selectById(id);
+    public AiReport getReport(Long userId, Long id) {
+        AiReport report = reportMapper.selectById(id);
+        if (report == null || !userId.equals(report.getUserId())) {
+            throw new BusinessException(REPORT_NOT_FOUND);
+        }
+        return report;
+    }
+
+    private PortfolioDTO getOwnedPortfolio(Long userId, Long portfolioId) {
+        R<PortfolioDTO> portfolioResult = tradeFeignClient.getPortfolio(portfolioId);
+        PortfolioDTO portfolio = portfolioResult.getData();
+        if (portfolio == null || !userId.equals(portfolio.getUserId())) {
+            throw new BusinessException(PORTFOLIO_NOT_FOUND);
+        }
+        return portfolio;
     }
 
     private String buildDiagnosePrompt(PortfolioDTO portfolio, List<PositionDTO> positions) {
         StringBuilder sb = new StringBuilder();
-        sb.append("你是一位专业的投资顾问，请对以下投资组合进行诊断分析。\n\n");
-        sb.append("【输出要求】\n");
-        sb.append("1. 使用简洁专业的中文，避免冗长表述\n");
-        sb.append("2. 每个分析点2-3句话，直接给出结论和依据\n");
-        sb.append("3. 使用清晰的段落格式，不使用过多的标题层级\n");
-        sb.append("4. 针对用户的实际持仓给出具体建议，不要泛泛而谈\n\n");
+        sb.append("You are a professional investment advisor. Analyze the following portfolio and reply in concise Simplified Chinese plain text.\n\n");
+        sb.append("Output requirements:\n");
+        sb.append("1. Keep the analysis concise and practical.\n");
+        sb.append("2. Each section should provide direct conclusions and supporting reasons.\n");
+        sb.append("3. Avoid unnecessary formatting or Markdown.\n");
+        sb.append("4. End with a final score in the format 综合评分：XX分.\n\n");
 
         if (portfolio != null) {
-            sb.append("【组合概况】\n");
-            sb.append("- 组合名称：").append(portfolio.getName()).append("\n");
-            sb.append("- 总资产：").append(portfolio.getTotalAmount()).append("元\n");
-            sb.append("- 总收益：").append(portfolio.getTotalProfit()).append("元\n");
-            sb.append("- 收益率：").append(portfolio.getProfitRate()).append("%\n");
-            sb.append("- 今日收益：").append(portfolio.getTodayProfit()).append("元\n\n");
+            sb.append("Portfolio overview:\n");
+            sb.append("- Name: ").append(portfolio.getName()).append("\n");
+            sb.append("- Total assets: ").append(portfolio.getTotalAmount()).append("\n");
+            sb.append("- Total profit: ").append(portfolio.getTotalProfit()).append("\n");
+            sb.append("- Profit rate: ").append(portfolio.getProfitRate()).append("%\n");
+            sb.append("- Today's profit: ").append(portfolio.getTodayProfit()).append("\n\n");
         }
 
         if (positions != null && !positions.isEmpty()) {
-            sb.append("【持仓明细】\n");
-            for (PositionDTO p : positions) {
-                String typeStr = p.getType() != null && p.getType() == 1 ? "基金" : "股票";
-                sb.append("- ").append(p.getName()).append("(").append(p.getCode()).append(") ");
-                sb.append("[").append(typeStr).append("] ");
-                sb.append("持有数量：").append(p.getQuantity());
-                sb.append("，成本价：").append(p.getAvgCost());
-                sb.append("，现价：").append(p.getCurrentPrice());
-                sb.append("，市值：").append(p.getMarketValue());
-                sb.append("，盈亏：").append(p.getProfit());
-                sb.append("，收益率：").append(p.getProfitRate()).append("%\n");
+            sb.append("Positions:\n");
+            for (PositionDTO position : positions) {
+                String type = position.getType() != null && position.getType() == 1 ? "fund" : "stock";
+                sb.append("- ").append(position.getName()).append(" (").append(position.getCode()).append(")");
+                sb.append(" [").append(type).append("]");
+                sb.append(", quantity=").append(position.getQuantity());
+                sb.append(", avgCost=").append(position.getAvgCost());
+                sb.append(", currentPrice=").append(position.getCurrentPrice());
+                sb.append(", marketValue=").append(position.getMarketValue());
+                sb.append(", profit=").append(position.getProfit());
+                sb.append(", profitRate=").append(position.getProfitRate()).append("%\n");
             }
         } else {
-            sb.append("【持仓明细】\n当前组合暂无持仓。\n");
+            sb.append("Positions:\n- No current positions.\n");
         }
 
-        sb.append("\n请从以下几个方面进行简要诊断分析（每项2-3句话），并在最后给出一个0-100的综合评分（格式为综合评分：XX分）：\n");
-        sb.append("1. 资产配置分析\n");
-        sb.append("2. 风险评估\n");
-        sb.append("3. 收益归因分析\n");
-        sb.append("4. 优化建议\n");
+        sb.append("\nPlease analyze the portfolio from these aspects:\n");
+        sb.append("1. Asset allocation\n");
+        sb.append("2. Risk exposure\n");
+        sb.append("3. Profit and loss drivers\n");
+        sb.append("4. Optimization suggestions\n");
         return sb.toString();
     }
 
+    @SuppressWarnings("unchecked")
     private String callAiForReport(String prompt) {
         try {
             List<Map<String, String>> messages = new ArrayList<>();
@@ -150,30 +163,37 @@ public class AiReportService {
                     return (String) message.get("content");
                 }
             }
-            return "AI诊断服务暂时无法响应，请稍后再试。";
+            return REPORT_SERVICE_UNAVAILABLE;
         } catch (Exception e) {
-            log.error("调用AI诊断API失败", e);
-            return "AI诊断服务出现错误：" + e.getMessage();
+            log.error("Failed to call AI diagnosis API", e);
+            return REPORT_SERVICE_ERROR + e.getMessage();
         }
     }
 
     private int extractScore(String content) {
         try {
             int idx = content.indexOf("综合评分：");
-            if (idx == -1) idx = content.indexOf("综合评分:");
+            if (idx == -1) {
+                idx = content.indexOf("综合评分:");
+            }
             if (idx != -1) {
                 String after = content.substring(idx + 5).trim();
                 StringBuilder num = new StringBuilder();
                 for (char c : after.toCharArray()) {
-                    if (Character.isDigit(c)) num.append(c);
-                    else if (num.length() > 0) break;
+                    if (Character.isDigit(c)) {
+                        num.append(c);
+                    } else if (num.length() > 0) {
+                        break;
+                    }
                 }
                 if (num.length() > 0) {
                     int score = Integer.parseInt(num.toString());
                     return Math.min(100, Math.max(0, score));
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            // Fall back to a neutral score if parsing fails.
+        }
         return 75;
     }
 

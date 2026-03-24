@@ -15,6 +15,8 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AdminAiController {
 
+    private static final String AI_QUOTA_NOT_FOUND = "AI quota record not found for the user";
+
     private final AiQuotaMapper aiQuotaMapper;
 
     @GetMapping("/quotas")
@@ -31,9 +33,15 @@ public class AdminAiController {
     public R<?> updateQuota(@PathVariable Long userId, @RequestBody Map<String, Integer> body) {
         AiQuota quota = aiQuotaMapper.selectOne(
                 new LambdaQueryWrapper<AiQuota>().eq(AiQuota::getUserId, userId));
-        if (quota == null) return R.fail("该用户无AI额度记录");
-        if (body.containsKey("totalQuota")) quota.setTotalQuota(body.get("totalQuota"));
-        if (body.containsKey("usedQuota")) quota.setUsedQuota(body.get("usedQuota"));
+        if (quota == null) {
+            return R.fail(AI_QUOTA_NOT_FOUND);
+        }
+        if (body.containsKey("totalQuota")) {
+            quota.setTotalQuota(body.get("totalQuota"));
+        }
+        if (body.containsKey("usedQuota")) {
+            quota.setUsedQuota(body.get("usedQuota"));
+        }
         aiQuotaMapper.updateById(quota);
         return R.ok();
     }
@@ -42,7 +50,9 @@ public class AdminAiController {
     public R<?> resetQuota(@PathVariable Long userId) {
         AiQuota quota = aiQuotaMapper.selectOne(
                 new LambdaQueryWrapper<AiQuota>().eq(AiQuota::getUserId, userId));
-        if (quota == null) return R.fail("该用户无AI额度记录");
+        if (quota == null) {
+            return R.fail(AI_QUOTA_NOT_FOUND);
+        }
         quota.setUsedQuota(0);
         aiQuotaMapper.updateById(quota);
         return R.ok();

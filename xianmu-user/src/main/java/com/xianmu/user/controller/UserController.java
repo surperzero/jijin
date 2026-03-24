@@ -12,12 +12,14 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class UserController {
 
+    private static final String USER_NOT_FOUND = "User not found";
+
     private final UserService userService;
 
     @GetMapping("/profile")
     public R<UserDTO> getProfile(@RequestHeader("X-User-Id") Long userId) {
         UserDTO user = userService.getUserById(userId);
-        return user != null ? R.ok(user) : R.fail("用户不存在");
+        return user != null ? R.ok(user) : R.fail(USER_NOT_FOUND);
     }
 
     @PutMapping("/profile")

@@ -1,30 +1,54 @@
+import type { AuthTokens, AuthUser } from '@/types/auth'
+
 const TOKEN_KEY = 'xm_token'
 const REFRESH_KEY = 'xm_refresh_token'
 const USER_KEY = 'xm_user'
 
+function readStorage(key: string): string | null {
+  return localStorage.getItem(key)
+}
+
+function writeStorage(key: string, value: string) {
+  localStorage.setItem(key, value)
+}
+
 export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY)
+  return readStorage(TOKEN_KEY)
 }
 
 export function setToken(token: string) {
-  localStorage.setItem(TOKEN_KEY, token)
+  writeStorage(TOKEN_KEY, token)
 }
 
 export function getRefreshToken(): string | null {
-  return localStorage.getItem(REFRESH_KEY)
+  return readStorage(REFRESH_KEY)
 }
 
 export function setRefreshToken(token: string) {
-  localStorage.setItem(REFRESH_KEY, token)
+  writeStorage(REFRESH_KEY, token)
 }
 
-export function getUser(): any {
-  const str = localStorage.getItem(USER_KEY)
-  return str ? JSON.parse(str) : null
+export function setAuthTokens(tokens: AuthTokens) {
+  setToken(tokens.accessToken)
+  setRefreshToken(tokens.refreshToken)
 }
 
-export function setUser(user: any) {
-  localStorage.setItem(USER_KEY, JSON.stringify(user))
+export function getUser(): AuthUser | null {
+  const raw = readStorage(USER_KEY)
+  if (!raw) {
+    return null
+  }
+
+  try {
+    return JSON.parse(raw) as AuthUser
+  } catch {
+    localStorage.removeItem(USER_KEY)
+    return null
+  }
+}
+
+export function setUser(user: AuthUser) {
+  writeStorage(USER_KEY, JSON.stringify(user))
 }
 
 export function clearAuth() {

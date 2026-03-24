@@ -15,11 +15,17 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.*;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
 public class WatchlistService {
+
+    private static final String GROUP_NOT_FOUND = "Watchlist group not found";
+    private static final String GROUP_STOCK_ALREADY_EXISTS = "This watchlist group already contains the symbol";
+    private static final String WATCHLIST_ITEM_NOT_FOUND = "Watchlist item not found";
 
     private final WatchlistGroupMapper groupMapper;
     private final WatchlistStockMapper stockMapper;
@@ -45,16 +51,17 @@ public class WatchlistService {
     public void renameGroup(Long userId, Long groupId, String name) {
         WatchlistGroup group = groupMapper.selectById(groupId);
         if (group == null || !group.getUserId().equals(userId)) {
-            throw new BusinessException("分组不存在");
+            throw new BusinessException(GROUP_NOT_FOUND);
         }
         group.setName(name);
         groupMapper.updateById(group);
     }
+
     @Transactional
     public void deleteGroup(Long userId, Long groupId) {
         WatchlistGroup group = groupMapper.selectById(groupId);
         if (group == null || !group.getUserId().equals(userId)) {
-            throw new BusinessException("分组不存在");
+            throw new BusinessException(GROUP_NOT_FOUND);
         }
         stockMapper.delete(new LambdaQueryWrapper<WatchlistStock>()
                 .eq(WatchlistStock::getGroupId, groupId)
@@ -63,13 +70,12 @@ public class WatchlistService {
     }
 
     public WatchlistStock addStock(Long userId, Long groupId, String code, String name, Integer type) {
-        // 检查同分组是否已存在
-        Long cnt = stockMapper.selectCount(new LambdaQueryWrapper<WatchlistStock>()
+        Long count = stockMapper.selectCount(new LambdaQueryWrapper<WatchlistStock>()
                 .eq(WatchlistStock::getUserId, userId)
                 .eq(WatchlistStock::getGroupId, groupId)
                 .eq(WatchlistStock::getCode, code));
-        if (cnt > 0) {
-            throw new BusinessException("该分组已存在此自选");
+        if (count > 0) {
+            throw new BusinessException(GROUP_STOCK_ALREADY_EXISTS);
         }
         WatchlistStock stock = new WatchlistStock();
         stock.setUserId(userId);
@@ -85,7 +91,7 @@ public class WatchlistService {
     public void removeStock(Long userId, Long stockId) {
         WatchlistStock stock = stockMapper.selectById(stockId);
         if (stock == null || !stock.getUserId().equals(userId)) {
-            throw new BusinessException("自选不存在");
+            throw new BusinessException(WATCHLIST_ITEM_NOT_FOUND);
         }
         stockMapper.deleteById(stockId);
     }
@@ -103,42 +109,40 @@ public class WatchlistService {
                 .eq(WatchlistStock::getUserId, userId)
                 .orderByDesc(WatchlistStock::getId));
     }
+
     public boolean isWatched(Long userId, String code) {
-        Long cnt = stockMapper.selectCount(new LambdaQueryWrapper<WatchlistStock>()
+        Long count = stockMapper.selectCount(new LambdaQueryWrapper<WatchlistStock>()
                 .eq(WatchlistStock::getUserId, userId)
                 .eq(WatchlistStock::getCode, code));
-        return cnt > 0;
+        return count > 0;
     }
 
-    /**
-     * 批量获取行情，返回 code -> {price, changePct} 的映射
-     */
     public Map<String, Map<String, Object>> batchQuote(List<WatchlistStock> stocks) {
         Map<String, Map<String, Object>> result = new HashMap<>();
-        for (WatchlistStock s : stocks) {
-            if (result.containsKey(s.getCode())) continue;
+        for (WatchlistStock stock : stocks) {
+            if (result.containsKey(stock.getCode())) {
+                continue;
+            }
             try {
                 Map<String, Object> quote = new HashMap<>();
-                if (s.getType() != null && s.getType() == 1) {
-                    // 基金
-                    R<MarketFundDTO> r = marketFeignClient.getFundRealtime(s.getCode());
-                    if (r != null && r.getCode() == 200 && r.getData() != null) {
-                        MarketFundDTO dto = r.getData();
+                if (stock.getType() != null && stock.getType() == 1) {
+                    R<MarketFundDTO> response = marketFeignClient.getFundRealtime(stock.getCode());
+                    if (response != null && response.getCode() == 200 && response.getData() != null) {
+                        MarketFundDTO dto = response.getData();
                         quote.put("price", dto.getNav());
                         quote.put("changePct", dto.getDayGrowth());
                     }
                 } else {
-                    // 股票
-                    R<MarketStockDTO> r = marketFeignClient.getStock(s.getCode());
-                    if (r != null && r.getCode() == 200 && r.getData() != null) {
-                        MarketStockDTO dto = r.getData();
+                    R<MarketStockDTO> response = marketFeignClient.getStock(stock.getCode());
+                    if (response != null && response.getCode() == 200 && response.getData() != null) {
+                        MarketStockDTO dto = response.getData();
                         quote.put("price", dto.getCurrentPrice());
                         quote.put("changePct", dto.getChangePct());
                     }
                 }
-                result.put(s.getCode(), quote);
+                result.put(stock.getCode(), quote);
             } catch (Exception ignored) {
-                // 单个查询失败不影响其他
+                // Ignore individual quote failures so a partial response is still returned.
             }
         }
         return result;

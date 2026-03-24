@@ -21,6 +21,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class GoalService {
 
+    private static final String GOAL_NOT_FOUND = "Goal not found";
+    private static final String PORTFOLIO_NOT_FOUND = "Portfolio not found";
+
     private final InvestGoalMapper goalMapper;
     private final TradeFeignClient tradeFeignClient;
 
@@ -45,63 +48,65 @@ public class GoalService {
                         .orderByDesc(InvestGoal::getCreatedAt));
     }
 
-    public InvestGoal getById(Long id) {
-        return goalMapper.selectById(id);
+    public InvestGoal getById(Long userId, Long goalId) {
+        return getOwnedGoal(userId, goalId);
     }
 
-    public void update(Long userId, Long id, InvestGoal update) {
-        InvestGoal goal = goalMapper.selectById(id);
-        if (goal == null || !goal.getUserId().equals(userId)) {
-            throw new BusinessException("目标不存在");
+    public void update(Long userId, Long goalId, InvestGoal update) {
+        InvestGoal goal = getOwnedGoal(userId, goalId);
+        if (update.getName() != null) {
+            goal.setName(update.getName());
         }
-        if (update.getName() != null) goal.setName(update.getName());
-        if (update.getTargetAmount() != null) goal.setTargetAmount(update.getTargetAmount());
-        if (update.getDeadline() != null) goal.setDeadline(update.getDeadline());
-        if (update.getRiskLevel() != null) goal.setRiskLevel(update.getRiskLevel());
+        if (update.getTargetAmount() != null) {
+            goal.setTargetAmount(update.getTargetAmount());
+        }
+        if (update.getDeadline() != null) {
+            goal.setDeadline(update.getDeadline());
+        }
+        if (update.getRiskLevel() != null) {
+            goal.setRiskLevel(update.getRiskLevel());
+        }
         goalMapper.updateById(goal);
     }
 
-    public void delete(Long userId, Long id) {
-        InvestGoal goal = goalMapper.selectById(id);
-        if (goal == null || !goal.getUserId().equals(userId)) {
-            throw new BusinessException("目标不存在");
-        }
+    public void delete(Long userId, Long goalId) {
+        InvestGoal goal = getOwnedGoal(userId, goalId);
         goal.setStatus(0);
         goalMapper.updateById(goal);
     }
 
-    public List<PortfolioDTO> getGoalPortfolios(Long goalId) {
+    public List<PortfolioDTO> getGoalPortfolios(Long userId, Long goalId) {
+        getOwnedGoal(userId, goalId);
         R<List<PortfolioDTO>> res = tradeFeignClient.listByGoal(goalId);
         return res.getData() != null ? res.getData() : List.of();
     }
 
-    public List<PortfolioDTO> getUnlinkedPortfolios(Long userId) {
+    public List<PortfolioDTO> getUnlinkedPortfolios(Long userId, Long goalId) {
+        getOwnedGoal(userId, goalId);
         R<List<PortfolioDTO>> res = tradeFeignClient.listUnlinked(userId);
         return res.getData() != null ? res.getData() : List.of();
     }
 
-    public void bindPortfolio(Long goalId, Long portfolioId) {
-        InvestGoal goal = goalMapper.selectById(goalId);
-        if (goal == null) throw new BusinessException("目标不存在");
+    public void bindPortfolio(Long userId, Long goalId, Long portfolioId) {
+        getOwnedGoal(userId, goalId);
+        ensurePortfolioOwnedByUser(userId, portfolioId);
         tradeFeignClient.bindToGoal(portfolioId, goalId);
     }
 
-    public void unbindPortfolio(Long goalId, Long portfolioId) {
-        InvestGoal goal = goalMapper.selectById(goalId);
-        if (goal == null) throw new BusinessException("目标不存在");
+    public void unbindPortfolio(Long userId, Long goalId, Long portfolioId) {
+        getOwnedGoal(userId, goalId);
+        ensurePortfolioOwnedByUser(userId, portfolioId);
         tradeFeignClient.unbindFromGoal(portfolioId);
     }
 
-    public Map<String, Object> getProgress(Long goalId) {
-        InvestGoal goal = goalMapper.selectById(goalId);
-        if (goal == null) throw new BusinessException("目标不存在");
+    public Map<String, Object> getProgress(Long userId, Long goalId) {
+        InvestGoal goal = getOwnedGoal(userId, goalId);
 
-        // 优先从关联组合的 totalProfit 之和计算 currentAmount
         BigDecimal currentAmount = goal.getCurrentAmount();
-        List<PortfolioDTO> portfolios = getGoalPortfolios(goalId);
+        List<PortfolioDTO> portfolios = getGoalPortfolios(userId, goalId);
         if (!portfolios.isEmpty()) {
             currentAmount = portfolios.stream()
-                    .map(p -> p.getTotalProfit() != null ? p.getTotalProfit() : BigDecimal.ZERO)
+                    .map(portfolio -> portfolio.getTotalProfit() != null ? portfolio.getTotalProfit() : BigDecimal.ZERO)
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
         }
 
@@ -118,5 +123,21 @@ public class GoalService {
             progress.put("progressRate", BigDecimal.ZERO);
         }
         return progress;
+    }
+
+    private InvestGoal getOwnedGoal(Long userId, Long goalId) {
+        InvestGoal goal = goalMapper.selectById(goalId);
+        if (goal == null || !goal.getUserId().equals(userId)) {
+            throw new BusinessException(GOAL_NOT_FOUND);
+        }
+        return goal;
+    }
+
+    private void ensurePortfolioOwnedByUser(Long userId, Long portfolioId) {
+        R<PortfolioDTO> response = tradeFeignClient.getPortfolio(portfolioId);
+        PortfolioDTO portfolio = response.getData();
+        if (portfolio == null || !userId.equals(portfolio.getUserId())) {
+            throw new BusinessException(PORTFOLIO_NOT_FOUND);
+        }
     }
 }

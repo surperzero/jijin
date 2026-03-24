@@ -7,17 +7,26 @@ import com.xianmu.trade.entity.InvestmentFootprint;
 import com.xianmu.trade.entity.Portfolio;
 import com.xianmu.trade.entity.Position;
 import com.xianmu.trade.entity.TradeOrder;
-import com.xianmu.trade.mapper.TradeOrderMapper;
 import com.xianmu.trade.entity.WatchlistGroup;
 import com.xianmu.trade.entity.WatchlistStock;
+import com.xianmu.trade.mapper.TradeOrderMapper;
 import com.xianmu.trade.service.InvestmentFootprintService;
 import com.xianmu.trade.service.PortfolioService;
-import com.xianmu.trade.service.PositionRefreshService;
 import com.xianmu.trade.service.WatchlistService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -27,7 +36,6 @@ import java.util.Map;
 public class TradeController {
 
     private final PortfolioService portfolioService;
-    private final PositionRefreshService positionRefreshService;
     private final InvestmentFootprintService footprintService;
     private final TradeOrderMapper tradeOrderMapper;
     private final WatchlistService watchlistService;
@@ -48,9 +56,8 @@ public class TradeController {
     }
 
     @GetMapping("/portfolio/{id}")
-    public R<Portfolio> getPortfolio(@PathVariable Long id) {
-        Portfolio p = portfolioService.getById(id);
-        return p != null ? R.ok(p) : R.fail("组合不存在");
+    public R<Portfolio> getPortfolio(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id) {
+        return R.ok(portfolioService.getOwnedById(userId, id));
     }
 
     @PutMapping("/portfolio/{id}")
@@ -66,31 +73,30 @@ public class TradeController {
     }
 
     @GetMapping("/position/{portfolioId}")
-    public R<List<Position>> getPositions(@PathVariable Long portfolioId,
-                                           @RequestParam(required = false) Integer type) {
-        return R.ok(portfolioService.getPositions(portfolioId, type));
+    public R<List<Position>> getPositions(@RequestHeader("X-User-Id") Long userId,
+                                          @PathVariable Long portfolioId,
+                                          @RequestParam(required = false) Integer type) {
+        return R.ok(portfolioService.getOwnedPositions(userId, portfolioId, type));
     }
 
     @PostMapping("/portfolio/{id}/refresh")
-    public R<?> refreshPortfolio(@PathVariable Long id) {
-        positionRefreshService.forceRefreshPortfolio(id);
+    public R<?> refreshPortfolio(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id) {
+        portfolioService.refreshOwnedPortfolio(userId, id);
         return R.ok();
     }
 
-    // ========== 组合交易记录 ==========
-
     @GetMapping("/order/portfolio/{portfolioId}")
-    public R<Page<TradeOrder>> listOrdersByPortfolio(@PathVariable Long portfolioId,
-                                                      @RequestParam(defaultValue = "1") int page,
-                                                      @RequestParam(defaultValue = "20") int size) {
+    public R<Page<TradeOrder>> listOrdersByPortfolio(@RequestHeader("X-User-Id") Long userId,
+                                                     @PathVariable Long portfolioId,
+                                                     @RequestParam(defaultValue = "1") int page,
+                                                     @RequestParam(defaultValue = "20") int size) {
+        portfolioService.getOwnedById(userId, portfolioId);
         Page<TradeOrder> result = tradeOrderMapper.selectPage(new Page<>(page, size),
                 new LambdaQueryWrapper<TradeOrder>()
                         .eq(TradeOrder::getPortfolioId, portfolioId)
                         .orderByDesc(TradeOrder::getCreatedAt));
         return R.ok(result);
     }
-
-    // ========== 投资足迹 ==========
 
     @GetMapping("/footprint/list")
     public R<List<InvestmentFootprint>> myFootprints(@RequestHeader("X-User-Id") Long userId) {
@@ -108,19 +114,17 @@ public class TradeController {
         return R.ok(footprintService.listPublicByUser(userId));
     }
 
-    // ========== 发现页 ==========
-
     @GetMapping("/discover/portfolios")
     public R<Page<Portfolio>> discoverPortfolios(@RequestParam(required = false) String keyword,
-                                                  @RequestParam(defaultValue = "1") int page,
-                                                  @RequestParam(defaultValue = "20") int size) {
+                                                 @RequestParam(defaultValue = "1") int page,
+                                                 @RequestParam(defaultValue = "20") int size) {
         return R.ok(portfolioService.searchPublic(keyword, page, size));
     }
 
     @GetMapping("/discover/footprints")
     public R<Page<InvestmentFootprint>> discoverFootprints(@RequestParam(required = false) String keyword,
-                                                            @RequestParam(defaultValue = "1") int page,
-                                                            @RequestParam(defaultValue = "20") int size) {
+                                                           @RequestParam(defaultValue = "1") int page,
+                                                           @RequestParam(defaultValue = "20") int size) {
         return R.ok(footprintService.searchPublic(keyword, page, size));
     }
 
@@ -133,8 +137,6 @@ public class TradeController {
     public R<List<InvestmentFootprint>> discoverUserFootprints(@PathVariable Long userId) {
         return R.ok(footprintService.listPublicByUser(userId));
     }
-
-    // ========== 自选 ==========
 
     @PostMapping("/watchlist/group")
     public R<WatchlistGroup> createWatchlistGroup(@RequestHeader("X-User-Id") Long userId, @RequestBody Map<String, Object> body) {
@@ -175,12 +177,12 @@ public class TradeController {
 
     @GetMapping("/watchlist/stocks")
     public R<Map<String, Object>> listWatchlistStocks(@RequestHeader("X-User-Id") Long userId,
-                                                       @RequestParam(required = false) Long groupId) {
+                                                      @RequestParam(required = false) Long groupId) {
         List<WatchlistStock> stocks = groupId != null
                 ? watchlistService.listStocks(userId, groupId)
                 : watchlistService.listAllStocks(userId);
         Map<String, Map<String, Object>> quotes = watchlistService.batchQuote(stocks);
-        Map<String, Object> result = new java.util.HashMap<>();
+        Map<String, Object> result = new HashMap<>();
         result.put("stocks", stocks);
         result.put("quotes", quotes);
         return R.ok(result);

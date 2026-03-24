@@ -12,7 +12,7 @@
 
     <artifactId>xianmu-user</artifactId>
     <name>xianmu-user</name>
-    <description>用户服务</description>
+    <description>User service</description>
 
     <dependencies>
         <dependency>
@@ -20,10 +20,19 @@
             <artifactId>xianmu-common</artifactId>
         </dependency>
         <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-crypto</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <version>1.18.30</version>
             <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 

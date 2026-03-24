@@ -54,7 +54,11 @@ const router = createRouter({
 router.beforeEach((to, _from, next) => {
   const token = getToken()
   if (to.meta.guest) {
-    token ? next('/') : next()
+    if (token) {
+      next('/')
+    } else {
+      next()
+    }
   } else if (!token) {
     next('/login')
   } else if (to.meta.admin) {

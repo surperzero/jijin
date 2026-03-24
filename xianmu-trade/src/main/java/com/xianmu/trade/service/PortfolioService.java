@@ -17,6 +17,10 @@ import java.util.List;
 @RequiredArgsConstructor
 public class PortfolioService {
 
+    private static final String PORTFOLIO_NOT_FOUND = "Portfolio not found";
+    private static final String FAMILY_PORTFOLIO_NOT_FOUND = "Family portfolio not found";
+    private static final String GOAL_ALREADY_BOUND = "Portfolio is already bound to another goal";
+
     private final PortfolioMapper portfolioMapper;
     private final PositionMapper positionMapper;
     private final PositionRefreshService positionRefreshService;
@@ -50,21 +54,35 @@ public class PortfolioService {
         return portfolioMapper.selectById(id);
     }
 
+    public Portfolio getOwnedById(Long userId, Long id) {
+        Portfolio portfolio = getById(id);
+        if (portfolio == null || !portfolio.getUserId().equals(userId) || portfolio.getStatus() == null || portfolio.getStatus() != 1) {
+            throw new BusinessException(PORTFOLIO_NOT_FOUND);
+        }
+        return portfolio;
+    }
+
     public void update(Long userId, Long id, Portfolio update) {
         Portfolio existing = portfolioMapper.selectById(id);
         if (existing == null || !existing.getUserId().equals(userId)) {
-            throw new BusinessException("组合不存在");
+            throw new BusinessException(PORTFOLIO_NOT_FOUND);
         }
-        if (update.getName() != null) existing.setName(update.getName());
-        if (update.getDescription() != null) existing.setDescription(update.getDescription());
-        if (update.getVisibility() != null) existing.setVisibility(update.getVisibility());
+        if (update.getName() != null) {
+            existing.setName(update.getName());
+        }
+        if (update.getDescription() != null) {
+            existing.setDescription(update.getDescription());
+        }
+        if (update.getVisibility() != null) {
+            existing.setVisibility(update.getVisibility());
+        }
         portfolioMapper.updateById(existing);
     }
 
     public void delete(Long userId, Long id) {
         Portfolio existing = portfolioMapper.selectById(id);
         if (existing == null || !existing.getUserId().equals(userId)) {
-            throw new BusinessException("组合不存在");
+            throw new BusinessException(PORTFOLIO_NOT_FOUND);
         }
         existing.setStatus(0);
         portfolioMapper.updateById(existing);
@@ -86,20 +104,24 @@ public class PortfolioService {
     }
 
     public void bindToGoal(Long portfolioId, Long goalId) {
-        Portfolio p = portfolioMapper.selectById(portfolioId);
-        if (p == null) throw new BusinessException("组合不存在");
-        if (p.getGoalId() != null && !p.getGoalId().equals(goalId)) {
-            throw new BusinessException("该组合已绑定其他目标");
+        Portfolio portfolio = portfolioMapper.selectById(portfolioId);
+        if (portfolio == null) {
+            throw new BusinessException(PORTFOLIO_NOT_FOUND);
         }
-        p.setGoalId(goalId);
-        portfolioMapper.updateById(p);
+        if (portfolio.getGoalId() != null && !portfolio.getGoalId().equals(goalId)) {
+            throw new BusinessException(GOAL_ALREADY_BOUND);
+        }
+        portfolio.setGoalId(goalId);
+        portfolioMapper.updateById(portfolio);
     }
 
     public void unbindFromGoal(Long portfolioId) {
-        Portfolio p = portfolioMapper.selectById(portfolioId);
-        if (p == null) throw new BusinessException("组合不存在");
-        p.setGoalId(null);
-        portfolioMapper.updateById(p);
+        Portfolio portfolio = portfolioMapper.selectById(portfolioId);
+        if (portfolio == null) {
+            throw new BusinessException(PORTFOLIO_NOT_FOUND);
+        }
+        portfolio.setGoalId(null);
+        portfolioMapper.updateById(portfolio);
     }
 
     public List<Position> getPositions(Long portfolioId) {
@@ -117,10 +139,18 @@ public class PortfolioService {
         return positionMapper.selectList(wrapper);
     }
 
-    // ========== 家庭组合 ==========
+    public List<Position> getOwnedPositions(Long userId, Long portfolioId, Integer type) {
+        getOwnedById(userId, portfolioId);
+        return getPositions(portfolioId, type);
+    }
+
+    public void refreshOwnedPortfolio(Long userId, Long portfolioId) {
+        getOwnedById(userId, portfolioId);
+        positionRefreshService.forceRefreshPortfolio(portfolioId);
+    }
 
     public Portfolio createFamilyPortfolio(Long familyId, Long userId, String name, String description,
-                                            Integer type, BigDecimal initialAmount) {
+                                           Integer type, BigDecimal initialAmount) {
         Portfolio portfolio = new Portfolio();
         portfolio.setUserId(userId);
         portfolio.setFamilyId(familyId);
@@ -148,24 +178,28 @@ public class PortfolioService {
     public void updateFamilyPortfolio(Long id, Portfolio update) {
         Portfolio existing = portfolioMapper.selectById(id);
         if (existing == null || existing.getFamilyId() == null) {
-            throw new BusinessException("家庭组合不存在");
+            throw new BusinessException(FAMILY_PORTFOLIO_NOT_FOUND);
         }
-        if (update.getName() != null) existing.setName(update.getName());
-        if (update.getDescription() != null) existing.setDescription(update.getDescription());
-        if (update.getVisibility() != null) existing.setVisibility(update.getVisibility());
+        if (update.getName() != null) {
+            existing.setName(update.getName());
+        }
+        if (update.getDescription() != null) {
+            existing.setDescription(update.getDescription());
+        }
+        if (update.getVisibility() != null) {
+            existing.setVisibility(update.getVisibility());
+        }
         portfolioMapper.updateById(existing);
     }
 
     public void deleteFamilyPortfolio(Long id) {
         Portfolio existing = portfolioMapper.selectById(id);
         if (existing == null || existing.getFamilyId() == null) {
-            throw new BusinessException("家庭组合不存在");
+            throw new BusinessException(FAMILY_PORTFOLIO_NOT_FOUND);
         }
         existing.setStatus(0);
         portfolioMapper.updateById(existing);
     }
-
-    // ========== 公开搜索 ==========
 
     public Page<Portfolio> searchPublic(String keyword, int page, int size) {
         LambdaQueryWrapper<Portfolio> wrapper = new LambdaQueryWrapper<Portfolio>()

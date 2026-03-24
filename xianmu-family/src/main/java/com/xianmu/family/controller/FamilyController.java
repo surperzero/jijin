@@ -19,6 +19,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class FamilyController {
 
+    private static final String FAMILY_NOT_FOUND = "Family not found";
+    private static final String JOIN_REQUEST_SUBMITTED = "Join request submitted";
+
     private final FamilyService familyService;
 
     @PostMapping
@@ -27,15 +30,15 @@ public class FamilyController {
     }
 
     @GetMapping("/{id}")
-    public R<Family> get(@PathVariable Long id) {
-        Family f = familyService.getById(id);
-        return f != null ? R.ok(f) : R.fail("家庭不存在");
+    public R<Family> get(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id) {
+        Family family = familyService.getById(id, userId);
+        return family != null ? R.ok(family) : R.fail(FAMILY_NOT_FOUND);
     }
 
     @PostMapping("/join/{inviteCode}")
     public R<?> join(@RequestHeader("X-User-Id") Long userId, @PathVariable String inviteCode) {
         familyService.applyToJoin(userId, inviteCode);
-        return R.ok("申请已提交，等待管理员审批");
+        return R.ok(JOIN_REQUEST_SUBMITTED);
     }
 
     @GetMapping("/my")
@@ -45,51 +48,64 @@ public class FamilyController {
     }
 
     @GetMapping("/{id}/members")
-    public R<List<FamilyMember>> getMembers(@PathVariable Long id) {
-        return R.ok(familyService.getMembers(id));
+    public R<List<FamilyMember>> getMembers(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id) {
+        return R.ok(familyService.getMembers(id, userId));
     }
 
     @GetMapping("/{id}/portfolios")
-    public R<List<PortfolioDTO>> getFamilyPortfolios(@PathVariable Long id) {
-        return R.ok(familyService.getFamilyPortfolios(id));
+    public R<List<PortfolioDTO>> getFamilyPortfolios(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id) {
+        return R.ok(familyService.getFamilyPortfolios(id, userId));
     }
 
-    @PutMapping("/{id}/member/{userId}/role")
-    public R<?> setRole(@PathVariable Long id, @PathVariable Long userId, @RequestBody Map<String, Integer> body) {
-        familyService.setMemberRole(id, userId, body.get("role"));
+    @PutMapping("/{id}/member/{targetUserId}/role")
+    public R<?> setRole(@RequestHeader("X-User-Id") Long userId,
+                        @PathVariable Long id,
+                        @PathVariable Long targetUserId,
+                        @RequestBody Map<String, Integer> body) {
+        familyService.setMemberRole(id, userId, targetUserId, body.get("role"));
         return R.ok();
     }
 
-    @DeleteMapping("/{id}/member/{userId}")
-    public R<?> removeMember(@PathVariable Long id, @PathVariable Long userId) {
-        familyService.removeMember(id, userId);
+    @DeleteMapping("/{id}/member/{targetUserId}")
+    public R<?> removeMember(@RequestHeader("X-User-Id") Long userId,
+                             @PathVariable Long id,
+                             @PathVariable Long targetUserId) {
+        familyService.removeMember(id, userId, targetUserId);
         return R.ok();
     }
 
     @PostMapping("/{id}/approval")
-    public R<FamilyApproval> createApproval(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id, @RequestBody Map<String, Object> body) {
-        return R.ok(familyService.createApproval(id, userId,
+    public R<FamilyApproval> createApproval(@RequestHeader("X-User-Id") Long userId,
+                                            @PathVariable Long id,
+                                            @RequestBody Map<String, Object> body) {
+        return R.ok(familyService.createApproval(
+                id,
+                userId,
                 Integer.parseInt(body.get("type").toString()),
                 body.get("targetPortfolioId") != null ? Long.parseLong(body.get("targetPortfolioId").toString()) : null,
                 (String) body.get("detail")));
     }
 
     @GetMapping("/{id}/approval/list")
-    public R<List<FamilyApproval>> listApprovals(@PathVariable Long id) {
-        return R.ok(familyService.listApprovals(id));
+    public R<List<FamilyApproval>> listApprovals(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id) {
+        return R.ok(familyService.listApprovals(id, userId));
     }
 
     @PutMapping("/approval/{approvalId}")
-    public R<?> handleApproval(@RequestHeader("X-User-Id") Long userId, @PathVariable Long approvalId, @RequestBody Map<String, Integer> body) {
+    public R<?> handleApproval(@RequestHeader("X-User-Id") Long userId,
+                               @PathVariable Long approvalId,
+                               @RequestBody Map<String, Integer> body) {
         familyService.handleApprovalWithJoin(approvalId, userId, body.get("status"));
         return R.ok();
     }
 
-    // ========== 家庭组合 CRUD ==========
-
     @PostMapping("/{id}/portfolio")
-    public R<PortfolioDTO> createFamilyPortfolio(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id, @RequestBody Map<String, Object> body) {
-        return R.ok(familyService.createFamilyPortfolio(id, userId,
+    public R<PortfolioDTO> createFamilyPortfolio(@RequestHeader("X-User-Id") Long userId,
+                                                 @PathVariable Long id,
+                                                 @RequestBody Map<String, Object> body) {
+        return R.ok(familyService.createFamilyPortfolio(
+                id,
+                userId,
                 (String) body.get("name"),
                 (String) body.get("description"),
                 body.get("type") != null ? Integer.parseInt(body.get("type").toString()) : 1,
@@ -97,8 +113,14 @@ public class FamilyController {
     }
 
     @PutMapping("/{id}/portfolio/{portfolioId}")
-    public R<?> updateFamilyPortfolio(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id, @PathVariable Long portfolioId, @RequestBody Map<String, Object> body) {
-        familyService.updateFamilyPortfolio(id, userId, portfolioId,
+    public R<?> updateFamilyPortfolio(@RequestHeader("X-User-Id") Long userId,
+                                      @PathVariable Long id,
+                                      @PathVariable Long portfolioId,
+                                      @RequestBody Map<String, Object> body) {
+        familyService.updateFamilyPortfolio(
+                id,
+                userId,
+                portfolioId,
                 (String) body.get("name"),
                 (String) body.get("description"),
                 body.get("visibility") != null ? Integer.parseInt(body.get("visibility").toString()) : null);
@@ -106,44 +128,48 @@ public class FamilyController {
     }
 
     @DeleteMapping("/{id}/portfolio/{portfolioId}")
-    public R<?> deleteFamilyPortfolio(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id, @PathVariable Long portfolioId) {
+    public R<?> deleteFamilyPortfolio(@RequestHeader("X-User-Id") Long userId,
+                                      @PathVariable Long id,
+                                      @PathVariable Long portfolioId) {
         familyService.deleteFamilyPortfolio(id, userId, portfolioId);
         return R.ok();
     }
 
-    // ========== 出资管理 ==========
-
     @PostMapping("/{id}/contribute")
-    public R<?> contribute(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id, @RequestBody Map<String, Object> body) {
+    public R<?> contribute(@RequestHeader("X-User-Id") Long userId,
+                           @PathVariable Long id,
+                           @RequestBody Map<String, Object> body) {
         BigDecimal amount = new BigDecimal(body.get("amount").toString());
         familyService.contribute(id, userId, amount);
         return R.ok();
     }
 
     @PostMapping("/{id}/withdraw")
-    public R<?> withdraw(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id, @RequestBody Map<String, Object> body) {
+    public R<?> withdraw(@RequestHeader("X-User-Id") Long userId,
+                         @PathVariable Long id,
+                         @RequestBody Map<String, Object> body) {
         BigDecimal amount = new BigDecimal(body.get("amount").toString());
         familyService.withdraw(id, userId, amount);
         return R.ok();
     }
 
     @GetMapping("/{id}/contributions")
-    public R<List<FamilyContribution>> getContributions(@PathVariable Long id) {
-        return R.ok(familyService.getContributions(id));
+    public R<List<FamilyContribution>> getContributions(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id) {
+        return R.ok(familyService.getContributions(id, userId));
     }
 
-    // ========== 家庭交易 ==========
-
     @PostMapping("/{id}/trade")
-    public R<?> familyTrade(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id, @RequestBody Map<String, Object> body) {
+    public R<?> familyTrade(@RequestHeader("X-User-Id") Long userId,
+                            @PathVariable Long id,
+                            @RequestBody Map<String, Object> body) {
         familyService.executeFamilyTrade(id, userId, body);
         return R.ok();
     }
 
-    // ========== 添加持仓（不走T+1） ==========
-
     @PostMapping("/{id}/position/add")
-    public R<?> addPosition(@RequestHeader("X-User-Id") Long userId, @PathVariable Long id, @RequestBody Map<String, Object> body) {
+    public R<?> addPosition(@RequestHeader("X-User-Id") Long userId,
+                            @PathVariable Long id,
+                            @RequestBody Map<String, Object> body) {
         Long portfolioId = Long.parseLong(body.get("portfolioId").toString());
         String code = (String) body.get("code");
         String name = (String) body.get("name");
@@ -154,12 +180,12 @@ public class FamilyController {
         return R.ok();
     }
 
-    // ========== 家庭组合交易记录 ==========
-
     @GetMapping("/{id}/portfolio/{portfolioId}/orders")
-    public R<Map<String, Object>> getPortfolioOrders(@PathVariable Long id, @PathVariable Long portfolioId,
-                                                      @RequestParam(defaultValue = "1") int page,
-                                                      @RequestParam(defaultValue = "20") int size) {
-        return R.ok(familyService.getFamilyPortfolioOrders(id, portfolioId, page, size));
+    public R<Map<String, Object>> getPortfolioOrders(@RequestHeader("X-User-Id") Long userId,
+                                                     @PathVariable Long id,
+                                                     @PathVariable Long portfolioId,
+                                                     @RequestParam(defaultValue = "1") int page,
+                                                     @RequestParam(defaultValue = "20") int size) {
+        return R.ok(familyService.getFamilyPortfolioOrders(id, userId, portfolioId, page, size));
     }
 }

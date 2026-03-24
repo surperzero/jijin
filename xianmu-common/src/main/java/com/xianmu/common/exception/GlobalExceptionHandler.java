@@ -11,9 +11,11 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    private static final String SYSTEM_BUSY = "System is busy, please try again later";
+
     @ExceptionHandler(BusinessException.class)
     public R<?> handleBusinessException(BusinessException e) {
-        log.warn("业务异常: {}", e.getMessage());
+        log.warn("Business exception: {}", e.getMessage());
         return R.fail(e.getCode(), e.getMessage());
     }
 
@@ -31,7 +33,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public R<?> handleException(Exception e) {
-        log.error("系统异常", e);
-        return R.fail("系统繁忙，请稍后重试");
+        log.error("Unhandled exception", e);
+        return R.fail(SYSTEM_BUSY);
     }
 }
